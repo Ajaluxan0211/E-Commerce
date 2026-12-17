@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-serif: "Playfair Display", Georgia, serif;
+    --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+    --font-display: "Space Grotesk", "Inter", sans-serif;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #040b18;
+    color: #f1f5f9;
+  }
+
+  body {
+    overflow-x: hidden;
+    background: #040b18;
+  }
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #060d1c;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+/* Glassmorphism surface */
+.glass-panel {
+  background: rgba(15, 29, 50, 0.55);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.glass-card {
+  background: rgba(12, 22, 42, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+/* Hero radial studio backdrop */
+.hero-studio-bg {
+  background:
+    radial-gradient(circle at 72% 45%, rgba(8, 76, 114, 0.45) 0%, rgba(4, 29, 50, 0.25) 38%, transparent 70%),
+    radial-gradient(circle at 20% 25%, rgba(6, 56, 86, 0.38) 0%, transparent 55%),
+    linear-gradient(135deg, #020c18 0%, #041c2e 48%, #04101e 100%);
+}

@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Production builds & build artifacts
+dist/
+build/
+frontend/dist/
+frontend/dist-ssr/
+backend/dist/
+*.tsbuildinfo
+
+# Environment files & secrets (keep .env.example templates)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Sensitive credentials & private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*credentials*.json
+
+# Runtime SQLite database & WAL/SHM journals
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+backend/data/*.db*
+
+# Runtime user uploads
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Logs & OS/Editor artifacts
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

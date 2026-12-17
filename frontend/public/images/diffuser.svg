@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+    <defs>
+      <radialGradient id="dfbg" cx="50%" cy="45%" r="65%">
+        <stop offset="0%" stop-color="#1e293b"/>
+        <stop offset="100%" stop-color="#050b14"/>
+      </radialGradient>
+      <linearGradient id="mist" x1="0" y1="1" x2="0" y2="0">
+        <stop offset="0%" stop-color="#fde68a" stop-opacity="0.55"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <rect width="800" height="600" fill="url(#dfbg)"/>
+    <ellipse cx="400" cy="485" rx="150" ry="24" fill="#000" opacity="0.55"/>
+    <!-- Mist Plume -->
+    <path d="M400 220 C375 165, 425 130, 400 75" fill="none" stroke="url(#mist)" stroke-width="26" stroke-linecap="round"/>
+    <!-- Ceramic Vessel -->
+    <path d="M295 455 C280 315, 330 225, 400 225 C470 225, 520 315, 505 455 Q400 480 295 455 Z" fill="#1e293b" stroke="#475569" stroke-width="3"/>
+    <ellipse cx="400" cy="425" rx="88" ry="8" fill="#fbbf24" opacity="0.75"/>
+  </svg>

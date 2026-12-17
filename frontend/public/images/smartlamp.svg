@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+    <defs>
+      <radialGradient id="lbg" cx="50%" cy="35%" r="60%">
+        <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.4"/>
+        <stop offset="50%" stop-color="#0f172a"/>
+        <stop offset="100%" stop-color="#020617"/>
+      </radialGradient>
+    </defs>
+    <rect width="800" height="600" fill="url(#lbg)"/>
+    <ellipse cx="400" cy="490" rx="165" ry="24" fill="#000" opacity="0.55"/>
+    <!-- Warm Halo Ring -->
+    <circle cx="400" cy="240" r="125" fill="none" stroke="#fcd34d" stroke-width="18" opacity="0.9"/>
+    <circle cx="400" cy="240" r="125" fill="none" stroke="#94a3b8" stroke-width="26" stroke-dasharray="180 650" stroke-dashoffset="90"/>
+    <!-- Base Stand -->
+    <rect x="388" y="360" width="24" height="115" fill="#64748b"/>
+    <ellipse cx="400" cy="475" rx="115" ry="20" fill="#334155"/>
+  </svg>

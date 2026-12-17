@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+    <defs>
+      <linearGradient id="cbg" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#cbd5e1"/>
+        <stop offset="100%" stop-color="#94a3b8"/>
+      </linearGradient>
+      <linearGradient id="pack" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#1e293b"/>
+        <stop offset="100%" stop-color="#0f172a"/>
+      </linearGradient>
+    </defs>
+    <rect width="800" height="600" fill="url(#cbg)"/>
+    <ellipse cx="400" cy="495" rx="150" ry="26" fill="#334155" opacity="0.35"/>
+    <!-- Handle -->
+    <path d="M355 130 C355 92, 445 92, 445 130" fill="none" stroke="#0f172a" stroke-width="18" stroke-linecap="round"/>
+    <!-- Main Bag -->
+    <rect x="265" y="130" width="270" height="350" rx="52" fill="url(#pack)"/>
+    <!-- Front Pocket -->
+    <rect x="285" y="295" width="230" height="160" rx="34" fill="#172235" stroke="#334155" stroke-width="2"/>
+    <line x1="305" y1="275" x2="495" y2="275" stroke="#475569" stroke-width="4" stroke-linecap="round"/>
+    <!-- Subtle Accent Badge -->
+    <rect x="388" y="405" width="24" height="24" rx="5" fill="#b4f02e"/>
+  </svg>

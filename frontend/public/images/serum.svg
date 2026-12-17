@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+    <defs>
+      <radialGradient id="embg" cx="50%" cy="45%" r="65%">
+        <stop offset="0%" stop-color="#065f46"/>
+        <stop offset="100%" stop-color="#021814"/>
+      </radialGradient>
+      <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#34d399"/>
+        <stop offset="100%" stop-color="#047857"/>
+      </linearGradient>
+    </defs>
+    <rect width="800" height="600" fill="url(#embg)"/>
+    <ellipse cx="400" cy="490" rx="135" ry="22" fill="#000" opacity="0.5"/>
+    <rect x="325" y="210" width="150" height="265" rx="28" fill="url(#glass)"/>
+    <rect x="362" y="160" width="76" height="50" rx="8" fill="#fbbf24"/>
+    <path d="M376 160 C376 105, 424 105, 424 160 Z" fill="#1e293b"/>
+    <rect x="348" y="275" width="104" height="125" rx="12" fill="#ecfdf5" opacity="0.9"/>
+  </svg>

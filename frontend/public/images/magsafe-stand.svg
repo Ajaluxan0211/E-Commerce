@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+  <defs>
+    <radialGradient id="abg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#11223b"/>
+      <stop offset="100%" stop-color="#050a14"/>
+    </radialGradient>
+    <linearGradient id="alu" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e2e8f0"/>
+      <stop offset="50%" stop-color="#94a3b8"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#abg)"/>
+  <ellipse cx="400" cy="495" rx="170" ry="24" fill="#000" opacity="0.55"/>
+  <!-- Base Plate -->
+  <ellipse cx="400" cy="472" rx="125" ry="22" fill="url(#alu)"/>
+  <!-- Vertical Titanium Pillar -->
+  <path d="M388 470 L412 225 L432 225 L408 470 Z" fill="url(#alu)"/>
+  <!-- MagSafe Charging Puck -->
+  <g transform="rotate(-14 395 215)">
+    <ellipse cx="395" cy="215" rx="74" ry="86" fill="#0f172a" stroke="url(#alu)" stroke-width="8"/>
+    <ellipse cx="395" cy="215" rx="46" ry="54" fill="none" stroke="#b4f02e" stroke-width="3.5"/>
+    <rect x="392" y="274" width="6" height="22" rx="3" fill="#b4f02e"/>
+  </g>
+</svg>

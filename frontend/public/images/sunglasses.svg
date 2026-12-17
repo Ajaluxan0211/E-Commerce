@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+  <defs>
+    <radialGradient id="sgbg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#040914"/>
+    </radialGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="50%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#sgbg)"/>
+  <ellipse cx="400" cy="440" rx="235" ry="26" fill="#000" opacity="0.5"/>
+  <!-- Temple Arms -->
+  <path d="M175 275 L255 235 M625 275 L545 235" stroke="#cbd5e1" stroke-width="8" stroke-linecap="round"/>
+  <!-- Double Titanium Bridge -->
+  <path d="M362 272 Q400 258 438 272" fill="none" stroke="#e2e8f0" stroke-width="6"/>
+  <path d="M368 292 Q400 282 432 292" fill="none" stroke="#94a3b8" stroke-width="4"/>
+  <!-- Left & Right Polarized Lenses -->
+  <rect x="180" y="250" width="185" height="128" rx="46" fill="url(#lens)" stroke="#e2e8f0" stroke-width="7"/>
+  <rect x="435" y="250" width="185" height="128" rx="46" fill="url(#lens)" stroke="#e2e8f0" stroke-width="7"/>
+  <!-- Glare Highlights -->
+  <path d="M215 275 L265 350" stroke="#38bdf8" stroke-width="8" stroke-linecap="round" opacity="0.35"/>
+  <path d="M470 275 L520 350" stroke="#38bdf8" stroke-width="8" stroke-linecap="round" opacity="0.35"/>
+</svg>
