@@ -11,10 +11,56 @@ import { CartProvider, useCartContext } from './CartContext';
 
 const CatalogContext = createContext(null);
 
-function CatalogInnerProvider({ children, toasts, notify }) {
+function StoreCombinedBridge({
+  children,
+  products,
+  categories,
+  publicPromos,
+  loadingProducts,
+  backendConnected,
+  siteSettings,
+  refreshProducts,
+  refreshSettings,
+  toasts,
+  notify,
+}) {
   const auth = useAuthContext();
   const cartCtx = useCartContext();
 
+  const [activeHeroVariant, setActiveHeroVariant] = useState(HERO_VARIANTS[0]);
+  const [wishlistOnly, setWishlistOnly] = useState(false);
+  const [quickViewProduct, setQuickViewProduct] = useState(null);
+
+  return (
+    <CatalogContext.Provider
+      value={{
+        ...auth,
+        ...cartCtx,
+        products,
+        categories,
+        publicPromos,
+        loadingProducts,
+        backendConnected,
+        siteSettings,
+        refreshProducts,
+        refreshSettings,
+        activeHeroVariant,
+        setActiveHeroVariant,
+        wishlistOnly,
+        setWishlistOnly,
+        quickViewProduct,
+        setQuickViewProduct,
+        toasts,
+        notify,
+      }}
+    >
+      {children}
+    </CatalogContext.Provider>
+  );
+}
+
+export function StoreProvider({ children }) {
+  const [toasts, setToasts] = useState([]);
   const [products, setProducts] = useState(FALLBACK_PRODUCTS);
   const [categories, setCategories] = useState(() =>
     CATEGORIES.filter((c) => c !== 'All Categories').map((name, i) => ({
@@ -31,11 +77,20 @@ function CatalogInnerProvider({ children, toasts, notify }) {
   ]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [backendConnected, setBackendConnected] = useState(false);
-  const [siteSettings, setSiteSettings] = useState({ free_shipping_threshold: '150' });
+  const [siteSettings, setSiteSettings] = useState({
+    free_shipping_threshold: '150',
+    standard_shipping_fee: '12',
+    express_shipping_fee: '24',
+    tax_rate_percent: '0',
+  });
 
-  const [activeHeroVariant, setActiveHeroVariant] = useState(HERO_VARIANTS[0]);
-  const [wishlistOnly, setWishlistOnly] = useState(false);
-  const [quickViewProduct, setQuickViewProduct] = useState(null);
+  const notify = useCallback((message, type = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  }, []);
 
   const refreshProducts = useCallback(async () => {
     setLoadingProducts(true);
@@ -78,54 +133,29 @@ function CatalogInnerProvider({ children, toasts, notify }) {
     refreshSettings();
   }, [refreshProducts, refreshSettings]);
 
-  const freeShippingThreshold = Number(siteSettings.free_shipping_threshold) || 150;
-
   return (
-    <CatalogContext.Provider
-      value={{
-        ...auth,
-        ...cartCtx,
-        products,
-        categories,
-        publicPromos,
-        loadingProducts,
-        backendConnected,
-        siteSettings,
-        freeShippingThreshold,
-        refreshProducts,
-        refreshSettings,
-        activeHeroVariant,
-        setActiveHeroVariant,
-        wishlistOnly,
-        setWishlistOnly,
-        quickViewProduct,
-        setQuickViewProduct,
-        toasts,
-        notify,
-      }}
-    >
-      {children}
-    </CatalogContext.Provider>
-  );
-}
-
-export function StoreProvider({ children }) {
-  const [toasts, setToasts] = useState([]);
-
-  const notify = useCallback((message, type = 'success') => {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
-  }, []);
-
-  return (
-    <AuthProvider>
-      <CartProvider onNotify={notify}>
-        <CatalogInnerProvider toasts={toasts} notify={notify}>
+    <AuthProvider onNotify={notify}>
+      <CartProvider
+        onNotify={notify}
+        products={products}
+        siteSettings={siteSettings}
+        backendConnected={backendConnected}
+        onRefreshProducts={refreshProducts}
+      >
+        <StoreCombinedBridge
+          products={products}
+          categories={categories}
+          publicPromos={publicPromos}
+          loadingProducts={loadingProducts}
+          backendConnected={backendConnected}
+          siteSettings={siteSettings}
+          refreshProducts={refreshProducts}
+          refreshSettings={refreshSettings}
+          toasts={toasts}
+          notify={notify}
+        >
           {children}
-        </CatalogInnerProvider>
+        </StoreCombinedBridge>
       </CartProvider>
     </AuthProvider>
   );

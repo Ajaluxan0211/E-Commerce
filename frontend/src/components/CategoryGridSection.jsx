@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -9,65 +9,94 @@ import {
   Home,
   Camera,
   Watch,
+  Tag,
   ArrowUpRight,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { resolveAssetUrl } from '../services/api';
 
-const CATEGORY_VISUALS = [
-  {
-    name: 'Electronics',
+const CATEGORY_PRESETS = {
+  electronics: {
     subtitle: 'Smartwatches, wireless audio & home cinema',
     icon: Cpu,
     image: '/images/smartwatch.jpg',
     accent: 'from-sky-500/25 to-cyan-500/5 border-sky-400/30 text-sky-300',
   },
-  {
-    name: 'Fashion',
+  fashion: {
     subtitle: 'Urban commuter packs & modern essentials',
     icon: ShoppingBag,
     image: '/images/backpack.svg',
     accent: 'from-indigo-500/25 to-slate-500/5 border-indigo-400/30 text-indigo-300',
   },
-  {
-    name: 'Beauty',
+  beauty: {
     subtitle: 'Organic skincare sets & vitamin serums',
     icon: Sparkles,
     image: '/images/skincare.svg',
     accent: 'from-emerald-500/25 to-teal-500/5 border-emerald-400/30 text-emerald-300',
   },
-  {
-    name: 'Sports',
+  sports: {
     subtitle: 'Performance running footwear & fitness gear',
     icon: Activity,
     image: '/images/sneakers.svg',
     accent: 'from-rose-500/25 to-orange-500/5 border-rose-400/30 text-rose-300',
   },
-  {
-    name: 'Home & Living',
+  'home & living': {
     subtitle: 'Smart ambient lighting & Nordic diffusers',
     icon: Home,
     image: '/images/smartlamp.svg',
     accent: 'from-amber-500/25 to-yellow-500/5 border-amber-400/30 text-amber-300',
   },
-  {
-    name: 'Photography',
+  photography: {
     subtitle: 'Mirrorless cameras, lenses & 4K gimbals',
     icon: Camera,
     image: '/images/camera.jpg',
-    accent: 'from-cyan-500/25 to-sky-500/5 border-cyan-400/30 text-cyan-300',
+    accent: 'from-cyan-500/25 to-sky-500/5 border-cyan-500/30 text-cyan-300',
   },
-  {
-    name: 'Accessories',
+  accessories: {
     subtitle: 'MagSafe titanium docks & polarized eyewear',
     icon: Watch,
     image: '/images/sunglasses.svg',
     accent: 'from-[#b4f02e]/20 to-emerald-500/5 border-[#b4f02e]/35 text-[#b4f02e]',
   },
-];
+};
+
+const ICON_MAP = {
+  Cpu,
+  ShoppingBag,
+  Sparkles,
+  Activity,
+  Home,
+  Camera,
+  Watch,
+  Tag,
+};
 
 export default function CategoryGridSection() {
   const navigate = useNavigate();
-  const { products } = useStore();
+  const { products, categories } = useStore();
+
+  const displayCategories = useMemo(() => {
+    const activeCats = (Array.isArray(categories) ? categories : []).filter(
+      (c) => c && c.active !== false
+    );
+    return activeCats.map((cat) => {
+      const key = String(cat.name || '').trim().toLowerCase();
+      const preset = CATEGORY_PRESETS[key] || {
+        subtitle: 'Curated products & everyday essentials',
+        icon: ICON_MAP[cat.icon] || Tag,
+        image: '/images/hero-obsidian.jpg',
+        accent: 'from-sky-500/20 to-[#b4f02e]/5 border-sky-400/30 text-sky-300',
+      };
+      return {
+        id: cat.id || cat.name,
+        name: cat.name,
+        subtitle: cat.description || preset.subtitle,
+        icon: ICON_MAP[cat.icon] || preset.icon,
+        image: resolveAssetUrl(cat.image || preset.image),
+        accent: preset.accent,
+      };
+    });
+  }, [categories]);
 
   return (
     <section id="categories" className="py-20 bg-[#040c1a] border-t border-white/5">
@@ -81,8 +110,8 @@ export default function CategoryGridSection() {
               Shop by Category
             </h2>
             <p className="text-sm sm:text-base text-slate-400 max-w-xl">
-              Explore seven curated departments designed for work, creativity, wellness, and
-              everyday living.
+              Explore curated departments designed for work, creativity, wellness, and everyday
+              living.
             </p>
           </div>
 
@@ -95,7 +124,7 @@ export default function CategoryGridSection() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {CATEGORY_VISUALS.map((cat, idx) => {
+          {displayCategories.map((cat, idx) => {
             const Icon = cat.icon;
             const itemCount = products.filter(
               (p) => p.category.toLowerCase() === cat.name.toLowerCase()
@@ -103,11 +132,11 @@ export default function CategoryGridSection() {
 
             return (
               <motion.div
-                key={cat.name}
+                key={cat.id}
                 initial={{ opacity: 0, y: 18 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.15 }}
-                transition={{ delay: idx * 0.05 }}
+                transition={{ delay: idx * 0.04 }}
                 whileHover={{ y: -5 }}
                 onClick={() => navigate(`/shop?category=${encodeURIComponent(cat.name)}`)}
                 className={`group relative rounded-2xl p-5 bg-gradient-to-br ${cat.accent} bg-[#0b1324] border hover:border-[#b4f02e]/60 transition-all cursor-pointer overflow-hidden flex flex-col justify-between min-h-[190px] ${

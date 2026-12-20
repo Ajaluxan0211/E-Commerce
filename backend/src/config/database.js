@@ -156,6 +156,76 @@ export function initializeDatabase() {
       comment TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS user_carts (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      cart_json TEXT NOT NULL DEFAULT '[]',
+      saved_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_reset_hash ON password_reset_tokens(token_hash);
+
+    CREATE TABLE IF NOT EXISTS user_addresses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL DEFAULT 'Home',
+      full_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      address_line1 TEXT NOT NULL,
+      address_line2 TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL,
+      district TEXT NOT NULL,
+      postal_code TEXT NOT NULL,
+      country TEXT NOT NULL DEFAULT 'United States',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_addresses_user ON user_addresses(user_id);
+
+    CREATE TABLE IF NOT EXISTS user_wishlists (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_id INTEGER NOT NULL,
+      product_snapshot_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, product_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS order_status_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      from_status TEXT DEFAULT NULL,
+      to_status TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      actor_id INTEGER DEFAULT NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_history_order ON order_status_history(order_id);
+
+    CREATE TABLE IF NOT EXISTS stock_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      sku TEXT NOT NULL DEFAULT '',
+      previous_stock INTEGER NOT NULL,
+      change_qty INTEGER NOT NULL,
+      new_stock INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      admin_id INTEGER DEFAULT NULL,
+      admin_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_stock_movements_product ON stock_movements(product_id);
   `);
 
   // Idempotent schema migrations for pre-existing aurexa.db instances
@@ -175,6 +245,12 @@ export function initializeDatabase() {
   if (!userCols.includes('active')) {
     db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
   }
+  if (!userCols.includes('token_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userCols.includes('avatar_url')) {
+    db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''");
+  }
 
   const orderCols = db
     .prepare("PRAGMA table_info('orders')")
@@ -182,6 +258,119 @@ export function initializeDatabase() {
     .map((c) => c.name);
   if (!orderCols.includes('payment_status')) {
     db.exec("ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid'");
+  }
+  if (!orderCols.includes('tax_amount')) {
+    db.exec('ALTER TABLE orders ADD COLUMN tax_amount REAL NOT NULL DEFAULT 0');
+  }
+  if (!orderCols.includes('address_line2')) {
+    db.exec("ALTER TABLE orders ADD COLUMN address_line2 TEXT NOT NULL DEFAULT ''");
+  }
+  if (!orderCols.includes('shipping_district')) {
+    db.exec("ALTER TABLE orders ADD COLUMN shipping_district TEXT NOT NULL DEFAULT ''");
+  }
+  if (!orderCols.includes('postal_code')) {
+    db.exec("ALTER TABLE orders ADD COLUMN postal_code TEXT NOT NULL DEFAULT ''");
+  }
+  if (!orderCols.includes('shipping_country')) {
+    db.exec("ALTER TABLE orders ADD COLUMN shipping_country TEXT NOT NULL DEFAULT 'United States'");
+  }
+  if (!orderCols.includes('delivery_method')) {
+    db.exec("ALTER TABLE orders ADD COLUMN delivery_method TEXT NOT NULL DEFAULT 'standard'");
+  }
+  if (!orderCols.includes('original_subtotal')) {
+    db.exec('ALTER TABLE orders ADD COLUMN original_subtotal REAL NOT NULL DEFAULT 0');
+  }
+  if (!orderCols.includes('product_discount')) {
+    db.exec('ALTER TABLE orders ADD COLUMN product_discount REAL NOT NULL DEFAULT 0');
+  }
+  if (!orderCols.includes('idempotency_key')) {
+    db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT DEFAULT NULL');
+    db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL'
+    );
+  }
+  if (!orderCols.includes('stock_restored')) {
+    db.exec('ALTER TABLE orders ADD COLUMN stock_restored INTEGER NOT NULL DEFAULT 0');
+    db.exec("UPDATE orders SET stock_restored = 1 WHERE status = 'cancelled'");
+  }
+
+  const productCols = db
+    .prepare("PRAGMA table_info('products')")
+    .all()
+    .map((c) => c.name);
+  if (!productCols.includes('sku')) {
+    db.exec('ALTER TABLE products ADD COLUMN sku TEXT DEFAULT NULL');
+  }
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_products_sku ON products(sku) WHERE sku IS NOT NULL AND sku != ''"
+  );
+  if (!productCols.includes('images_json')) {
+    db.exec("ALTER TABLE products ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!productCols.includes('variations_json')) {
+    db.exec("ALTER TABLE products ADD COLUMN variations_json TEXT NOT NULL DEFAULT '{}'");
+  }
+  if (!productCols.includes('archived')) {
+    db.exec('ALTER TABLE products ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+  }
+
+  const categoryCols = db
+    .prepare("PRAGMA table_info('categories')")
+    .all()
+    .map((c) => c.name);
+  if (!categoryCols.includes('image')) {
+    db.exec("ALTER TABLE categories ADD COLUMN image TEXT NOT NULL DEFAULT ''");
+  }
+  if (!categoryCols.includes('active')) {
+    db.exec('ALTER TABLE categories ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+  }
+
+  const paymentCols = db
+    .prepare("PRAGMA table_info('payments')")
+    .all()
+    .map((c) => c.name);
+  if (!paymentCols.includes('verification_ref')) {
+    db.exec("ALTER TABLE payments ADD COLUMN verification_ref TEXT NOT NULL DEFAULT ''");
+  }
+  if (!paymentCols.includes('verified_by')) {
+    db.exec('ALTER TABLE payments ADD COLUMN verified_by INTEGER DEFAULT NULL');
+  }
+
+  const promoCols = db
+    .prepare("PRAGMA table_info('promo_codes')")
+    .all()
+    .map((c) => c.name);
+  if (!promoCols.includes('discount_type')) {
+    db.exec("ALTER TABLE promo_codes ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'percentage'");
+  }
+  if (!promoCols.includes('discount_value')) {
+    db.exec('ALTER TABLE promo_codes ADD COLUMN discount_value REAL DEFAULT NULL');
+  }
+  if (!promoCols.includes('max_discount')) {
+    db.exec('ALTER TABLE promo_codes ADD COLUMN max_discount REAL DEFAULT NULL');
+  }
+  if (!promoCols.includes('starts_at')) {
+    db.exec('ALTER TABLE promo_codes ADD COLUMN starts_at TEXT DEFAULT NULL');
+  }
+  if (!promoCols.includes('expires_at')) {
+    db.exec('ALTER TABLE promo_codes ADD COLUMN expires_at TEXT DEFAULT NULL');
+  }
+  if (!promoCols.includes('usage_limit')) {
+    db.exec('ALTER TABLE promo_codes ADD COLUMN usage_limit INTEGER DEFAULT NULL');
+  }
+  if (!promoCols.includes('description')) {
+    db.exec("ALTER TABLE promo_codes ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec(
+    'UPDATE promo_codes SET discount_value = discount_percent WHERE discount_value IS NULL'
+  );
+
+  const orderItemCols = db
+    .prepare("PRAGMA table_info('order_items')")
+    .all()
+    .map((c) => c.name);
+  if (!orderItemCols.includes('selected_variations_json')) {
+    db.exec("ALTER TABLE order_items ADD COLUMN selected_variations_json TEXT NOT NULL DEFAULT '{}'");
   }
 
   // Backfill payment rows for any pre-existing orders without a payment record
@@ -485,13 +674,34 @@ export function initializeDatabase() {
     );
   }
 
-  // Seed Site Settings
-  const settingsCount = db.prepare('SELECT COUNT(*) AS cnt FROM site_settings').get().cnt;
-  if (settingsCount === 0) {
-    const insertSetting = db.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?)');
-    insertSetting.run('free_shipping_threshold', '150');
-    insertSetting.run('store_status', 'live');
+  // Backfill SKUs for any seeded or pre-existing products lacking an explicit SKU
+  const missingSkuProds = db
+    .prepare("SELECT id FROM products WHERE sku IS NULL OR TRIM(sku) = ''")
+    .all();
+  if (missingSkuProds.length > 0) {
+    const setSku = db.prepare('UPDATE products SET sku = ? WHERE id = ?');
+    for (const p of missingSkuProds) {
+      setSku.run(`AUX-SKU-${String(p.id).padStart(4, '0')}`, p.id);
+    }
   }
+
+  // Seed Site Settings
+  const upsertDefaultSetting = db.prepare(
+    'INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)'
+  );
+  upsertDefaultSetting.run('store_name', 'AUREXA');
+  upsertDefaultSetting.run('support_email', 'concierge@aurexa.com');
+  upsertDefaultSetting.run('support_phone', '+1 (800) 555-0199');
+  upsertDefaultSetting.run('store_address', '742 Evergreen Audio Blvd, San Francisco, CA');
+  upsertDefaultSetting.run('currency_code', 'USD');
+  upsertDefaultSetting.run('currency_symbol', '$');
+  upsertDefaultSetting.run('free_shipping_threshold', '150');
+  upsertDefaultSetting.run('standard_shipping_fee', '12');
+  upsertDefaultSetting.run('express_shipping_fee', '24');
+  upsertDefaultSetting.run('tax_rate_percent', '0');
+  upsertDefaultSetting.run('low_stock_threshold', '10');
+  upsertDefaultSetting.run('order_processing_note', 'Orders verified within 2–4 business hours');
+  upsertDefaultSetting.run('store_status', 'live');
 }
 
 export default db;

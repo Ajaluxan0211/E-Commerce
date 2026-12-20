@@ -21,6 +21,13 @@ const COLOR_LABELS = {
   '#b4f02e': 'Neon Lime',
 };
 
+export function buildVariantKey(productId, color, variations = {}) {
+  const size = variations?.size || '';
+  const model = variations?.model || '';
+  const storage = variations?.storage || '';
+  return `${productId}::${color || ''}::${size}::${model}::${storage}`;
+}
+
 export function getColorName(hex) {
   if (!hex) return 'Default';
   const key = String(hex).trim().toLowerCase();
@@ -59,8 +66,12 @@ export function getRelevantVariations(product) {
     }));
   }
 
-  // Size variations (Footwear, Sports, Fashion bags, Skincare volumes)
-  if (name.includes('sneaker') || name.includes('shoe') || name.includes('runner')) {
+  const explicit = product.variations && typeof product.variations === 'object' ? product.variations : {};
+
+  // Size variations (prefer explicit admin-configured sizes, else category heuristic)
+  if (Array.isArray(explicit.sizes) && explicit.sizes.length > 0) {
+    variations.sizes = explicit.sizes;
+  } else if (name.includes('sneaker') || name.includes('shoe') || name.includes('runner')) {
     variations.sizes = ['US 8', 'US 9', 'US 10', 'US 11', 'US 12'];
   } else if (name.includes('yoga mat')) {
     variations.sizes = ['Standard (180cm)', 'Extended XL (200cm)'];
@@ -72,8 +83,10 @@ export function getRelevantVariations(product) {
     variations.sizes = ['52mm Medium', '55mm Regular'];
   }
 
-  // Model variations (Cameras, Audio, Smartwatches, Home Smart Devices)
-  if (name.includes('mirrorless') || name.includes('professional camera')) {
+  // Model variations (prefer explicit admin-configured models, else category heuristic)
+  if (Array.isArray(explicit.models) && explicit.models.length > 0) {
+    variations.models = explicit.models;
+  } else if (name.includes('mirrorless') || name.includes('professional camera')) {
     variations.models = ['Body + Dual Prime Kit', 'Body + 24-70mm Zoom', 'Camera Body Only'];
   } else if (name.includes('gimbal')) {
     variations.models = ['Standard Edition', 'Creator Combo Kit'];
@@ -85,8 +98,10 @@ export function getRelevantVariations(product) {
     variations.models = ['Touch Edition', 'Smart Wi-Fi + App Sync'];
   }
 
-  // Storage capacity variations (Cameras, Smartwatches)
-  if (category === 'photography' || name.includes('camera')) {
+  // Storage capacity variations (prefer explicit admin-configured storage, else category heuristic)
+  if (Array.isArray(explicit.storage) && explicit.storage.length > 0) {
+    variations.storage = explicit.storage;
+  } else if (category === 'photography' || name.includes('camera')) {
     variations.storage = ['128GB UHS-II Card', '256GB Pro CFexpress', '512GB Studio Bundle'];
   } else if (name.includes('smart watch')) {
     variations.storage = ['32GB', '64GB'];

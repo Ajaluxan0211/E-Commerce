@@ -6,6 +6,7 @@ const router = Router();
 
 // Products
 router.get('/', productController.getProducts);
+router.post('/validate-cart', productController.validateCart);
 router.get('/:id/reviews', productController.getProductReviews);
 router.post('/:id/reviews', productController.addProductReview);
 router.get('/:id', productController.getProductById);

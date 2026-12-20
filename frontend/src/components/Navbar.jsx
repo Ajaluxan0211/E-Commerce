@@ -12,6 +12,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { resolveAssetUrl } from '../services/api';
 
 const HOME_SECTIONS = [
   { id: 'home', label: 'Home', path: '/' },
@@ -101,8 +102,9 @@ export default function Navbar() {
     }
   };
 
-  const handleSignOut = () => {
-    logout();
+  const handleSignOut = async () => {
+    setMobileOpen(false);
+    await logout();
     notify('Signed out successfully', 'info');
     navigate('/');
   };
@@ -169,12 +171,17 @@ export default function Navbar() {
 
           <button
             onClick={() => {
-              setWishlistOnly((prev) => !prev);
-              navigate('/shop');
+              if (user) {
+                navigate('/account/wishlist');
+              } else {
+                setWishlistOnly((prev) => !prev);
+                navigate('/shop');
+              }
             }}
             title="Saved Wishlist"
             className={`relative p-2.5 rounded-full border transition-colors cursor-pointer ${
-              wishlistOnly && location.pathname === '/shop'
+              location.pathname === '/account/wishlist' ||
+              (wishlistOnly && location.pathname === '/shop')
                 ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
                 : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-slate-200'
             }`}
@@ -212,12 +219,20 @@ export default function Navbar() {
           </Link>
 
           {user ? (
-            <div className="hidden sm:flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full border border-sky-400/30 bg-sky-500/10">
+            <div className="hidden sm:flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full border border-sky-400/30 bg-sky-500/10">
               <Link
-                to="/profile"
-                className="flex items-center gap-1.5 text-xs font-medium text-white hover:text-[#b4f02e] transition-colors pr-1"
+                to="/account"
+                className="flex items-center gap-2 text-xs font-medium text-white hover:text-[#b4f02e] transition-colors pr-1"
               >
-                <User className="w-3.5 h-3.5 text-sky-300" />
+                {user.avatarUrl ? (
+                  <img
+                    src={resolveAssetUrl(user.avatarUrl)}
+                    alt={user.name}
+                    className="w-5 h-5 rounded-full object-cover border border-[#b4f02e]/60"
+                  />
+                ) : (
+                  <User className="w-3.5 h-3.5 text-sky-300" />
+                )}
                 <span className="max-w-[95px] truncate">{user.name}</span>
               </Link>
               <button
@@ -282,13 +297,22 @@ export default function Navbar() {
                   <Truck className="w-3.5 h-3.5 text-sky-400" /> Track Order
                 </Link>
                 {user ? (
-                  <Link
-                    to="/profile"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-sky-500/20 border border-sky-400/30 text-xs font-bold text-sky-300"
-                  >
-                    <User className="w-3.5 h-3.5" /> My Profile
-                  </Link>
+                  <>
+                    <Link
+                      to="/account"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-sky-500/20 border border-sky-400/30 text-xs font-bold text-sky-300"
+                    >
+                      <User className="w-3.5 h-3.5" /> My Account
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="col-span-2 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-500/10 border border-rose-400/25 text-xs font-semibold text-rose-300 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Sign Out ({user.name})
+                    </button>
+                  </>
                 ) : (
                   <Link
                     to="/login"

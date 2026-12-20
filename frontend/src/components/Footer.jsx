@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MapPin, Phone, Mail, Clock, X } from 'lucide-react';
+import { useStore } from '../context/StoreContext';
 
 const POLICY_DOCS = {
   shipping: {
@@ -24,6 +25,12 @@ const POLICY_DOCS = {
 
 export default function Footer() {
   const [activePolicy, setActivePolicy] = useState(null);
+  const { categories, siteSettings } = useStore();
+  const storeName = siteSettings?.store_name || 'AUREXA';
+  const supportEmail = siteSettings?.support_email || 'concierge@aurexa.com';
+  const supportPhone = siteSettings?.support_phone || '+1 (800) 555-0199';
+  const storeAddress =
+    siteSettings?.store_address || '742 Evergreen Audio Blvd, San Francisco, CA';
 
   return (
     <footer className="bg-[#030711] border-t border-white/10 pt-16 pb-12">
@@ -32,7 +39,7 @@ export default function Footer() {
           {/* Brand & Social Media */}
           <div className="lg:col-span-4 space-y-4">
             <Link to="/" className="font-display text-2xl font-bold tracking-wider text-white">
-              AUREXA
+              {storeName}
             </Link>
             <p className="text-sm text-slate-400 leading-relaxed max-w-sm">
               Everything you love, all in one place. Discover curated electronics, fashion, beauty,
@@ -68,23 +75,18 @@ export default function Footer() {
           {/* Categories Quick Links */}
           <div className="lg:col-span-2 space-y-2.5 text-sm">
             <p className="font-semibold text-white mb-3">Categories</p>
-            {[
-              'Electronics',
-              'Fashion',
-              'Beauty',
-              'Sports',
-              'Home & Living',
-              'Photography',
-              'Accessories',
-            ].map((cat) => (
-              <Link
-                key={cat}
-                to={`/shop?category=${encodeURIComponent(cat)}`}
-                className="block text-slate-400 hover:text-[#b4f02e] transition-colors"
-              >
-                {cat}
-              </Link>
-            ))}
+            {(categories || [])
+              .filter((c) => c.active !== false)
+              .slice(0, 8)
+              .map((cat) => (
+                <Link
+                  key={cat.id || cat.name}
+                  to={`/shop?category=${encodeURIComponent(cat.name)}`}
+                  className="block text-slate-400 hover:text-[#b4f02e] transition-colors"
+                >
+                  {cat.name}
+                </Link>
+              ))}
           </div>
 
           {/* Customer Account & Policies */}
@@ -133,15 +135,15 @@ export default function Footer() {
             <p className="font-semibold text-white mb-3">Contact Us</p>
             <div className="flex items-start gap-2.5 text-slate-400 text-xs leading-relaxed">
               <MapPin className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-              <span>100 Aurexa Commerce Plaza, Suite 500, San Francisco, CA 94107</span>
+              <span>{storeAddress}</span>
             </div>
             <div className="flex items-center gap-2.5 text-slate-400 text-xs">
               <Phone className="w-4 h-4 text-sky-400 shrink-0" />
-              <span>+1 (800) 555-0194</span>
+              <span>{supportPhone}</span>
             </div>
             <div className="flex items-center gap-2.5 text-slate-400 text-xs">
               <Mail className="w-4 h-4 text-sky-400 shrink-0" />
-              <span>support@aurexa.com</span>
+              <span>{supportEmail}</span>
             </div>
             <div className="flex items-center gap-2.5 text-slate-400 text-xs">
               <Clock className="w-4 h-4 text-[#b4f02e] shrink-0" />
