@@ -7,8 +7,8 @@ export default function AdminNavbar({ onToggleSidebar }) {
   const navigate = useNavigate();
   const { user, logout, backendConnected, refreshProducts, notify } = useStore();
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     notify('Signed out of Admin Portal', 'info');
     navigate('/admin/login');
   };

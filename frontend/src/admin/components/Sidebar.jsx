@@ -1,29 +1,45 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Package,
   FolderTree,
   Truck,
   Users,
-  BarChart3,
+  Boxes,
+  TicketPercent,
+  Settings,
+  LogOut,
   ExternalLink,
   X,
 } from 'lucide-react';
+import { useStore } from '../../context/StoreContext';
 
 const ADMIN_NAV = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/admin/products', label: 'Products & Stock', icon: Package },
+  { to: '/admin/products', label: 'Products', icon: Package },
   { to: '/admin/categories', label: 'Categories', icon: FolderTree },
-  { to: '/admin/orders', label: 'Orders & Payments', icon: Truck },
+  { to: '/admin/orders', label: 'Orders', icon: Truck },
   { to: '/admin/customers', label: 'Customers', icon: Users },
-  { to: '/admin/reports', label: 'Reports & Promos', icon: BarChart3 },
+  { to: '/admin/inventory', label: 'Inventory', icon: Boxes },
+  { to: '/admin/coupons', label: 'Coupons & Promotions', icon: TicketPercent },
+  { to: '/admin/settings', label: 'Store Settings', icon: Settings },
 ];
 
 export default function Sidebar({ mobileOpen, setMobileOpen }) {
+  const navigate = useNavigate();
+  const { logout, notify } = useStore();
+
+  const handleLogout = async () => {
+    setMobileOpen?.(false);
+    await logout();
+    notify('Signed out of Admin Dashboard', 'info');
+    navigate('/admin/login');
+  };
+
   const navContent = (
-    <div className="h-full flex flex-col justify-between p-5 bg-[#060e1d] border-r border-white/10">
-      <div className="space-y-7">
+    <div className="h-full flex flex-col justify-between p-5 bg-[#060e1d] border-r border-white/10 overflow-y-auto">
+      <div className="space-y-6">
         <div className="flex items-center justify-between">
           <div>
             <span className="font-display text-xl font-bold tracking-wider text-white">
@@ -43,7 +59,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
           )}
         </div>
 
-        <nav className="space-y-1.5">
+        <nav className="space-y-1">
           {ADMIN_NAV.map((item) => {
             const Icon = item.icon;
             return (
@@ -52,7 +68,7 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
                 to={item.to}
                 onClick={() => setMobileOpen?.(false)}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
+                  `flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                     isActive
                       ? 'bg-[#b4f02e] text-[#04101d] shadow-[0_6px_18px_rgba(180,240,46,0.22)]'
                       : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
@@ -60,14 +76,14 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
                 }
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </NavLink>
             );
           })}
         </nav>
       </div>
 
-      <div className="pt-4 border-t border-white/10 space-y-2">
+      <div className="pt-4 mt-4 border-t border-white/10 space-y-2.5">
         <a
           href="/"
           target="_blank"
@@ -77,7 +93,15 @@ export default function Sidebar({ mobileOpen, setMobileOpen }) {
           <span>Open Customer Store</span>
           <ExternalLink className="w-3.5 h-3.5" />
         </a>
-        <p className="text-[11px] text-slate-500 px-1">Protected Admin Console</p>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-bold text-rose-300 transition-colors cursor-pointer"
+        >
+          <LogOut className="w-4 h-4 shrink-0" />
+          <span>Logout</span>
+        </button>
       </div>
     </div>
   );
