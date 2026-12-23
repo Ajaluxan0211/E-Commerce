@@ -1,13 +1,20 @@
 import { Router } from 'express';
 import { orderController } from '../controllers/orderController.js';
-import { optionalAuth, requireAuth, requireAdmin } from '../middleware/authMiddleware.js';
+import { requireAuth, requireAdmin } from '../middleware/authMiddleware.js';
 
 const router = Router();
 
-router.post('/', optionalAuth, orderController.createOrder);
+// Authenticated customer order placement & personal order history
+router.post('/', requireAuth, orderController.createOrder);
 router.get('/my', requireAuth, orderController.getMyOrders);
+router.get('/my/:orderRef', requireAuth, orderController.getMyOrderDetail);
+
+// Public order tracking by unique order reference
 router.get('/track/:orderNumber', orderController.trackOrder);
+
+// Admin-only order management
 router.get('/', requireAdmin, orderController.getAllOrders);
+router.get('/:id', requireAdmin, orderController.getAdminOrderDetail);
 router.patch('/:id/status', requireAdmin, orderController.updateOrderStatus);
 
 export default router;
