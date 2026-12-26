@@ -3,11 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "start": "node --no-warnings src/server.js",
-    "dev": "node --watch --no-warnings src/server.js"
+    "dev": "node --watch --no-warnings src/server.js",
+    "setup:admin": "node --no-warnings src/scripts/setupAdmin.js",
+    "db:backup": "node --no-warnings src/scripts/backupDb.js",
+    "db:migrate-turso": "node --no-warnings src/scripts/migrateToTurso.js"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "bcryptjs": "^3.0.2",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",

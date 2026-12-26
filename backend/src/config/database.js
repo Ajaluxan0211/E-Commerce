@@ -1,26 +1,154 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createClient } from '@libsql/client';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS } from './seedData.js';
+
+// Prefer IPv4 DNS resolution so libSQL HTTPS connections to Turso avoid IPv6 connect timeouts on dual-stack ISPs
+if (typeof dns.setDefaultResultOrder === 'function') {
+  dns.setDefaultResultOrder('ipv4first');
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const dataDir = path.resolve(__dirname, '../../data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+export const dbPath = process.env.DB_PATH
+  ? path.resolve(process.env.DB_PATH)
+  : path.join(dataDir, 'aurexa.db');
+
+const configuredTursoUrl = String(process.env.TURSO_DATABASE_URL || '').trim();
+const configuredTursoToken = String(process.env.TURSO_AUTH_TOKEN || '').trim();
+export const isTursoRemote = Boolean(
+  configuredTursoUrl && !configuredTursoUrl.startsWith('file:')
+);
+
+if (process.env.REQUIRE_TURSO === 'true' && !isTursoRemote) {
+  throw new Error(
+    'FATAL: TURSO_DATABASE_URL (libsql://...) must be configured when REQUIRE_TURSO=true (Render Free ephemeral filesystem cannot host local SQLite).'
+  );
 }
 
-const dbPath = path.join(dataDir, 'aurexa.db');
-const db = new DatabaseSync(dbPath);
+if (isTursoRemote && !configuredTursoToken) {
+  throw new Error(
+    'FATAL: TURSO_AUTH_TOKEN must be set when connecting to a remote TURSO_DATABASE_URL.'
+  );
+}
 
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+let connectionUrl;
+if (configuredTursoUrl) {
+  connectionUrl = configuredTursoUrl;
+} else {
+  const targetDir = path.dirname(dbPath);
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+  connectionUrl = pathToFileURL(dbPath).href;
+}
 
-export function initializeDatabase() {
-  db.exec(`
+export const client = createClient({
+  url: connectionUrl,
+  ...(isTursoRemote ? { authToken: configuredTursoToken } : {}),
+});
+
+export function getDatabaseEngineLabel() {
+  return isTursoRemote ? 'libsql (Turso Cloud)' : 'libsql (local SQLite WAL)';
+}
+
+function normalizeArg(val) {
+  if (val === undefined) return null;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  return val;
+}
+
+function normalizeArgs(args) {
+  return args.map(normalizeArg);
+}
+
+function toPlainRows(rs) {
+  if (!rs || !Array.isArray(rs.rows) || rs.rows.length === 0) return [];
+  const cols = rs.columns || [];
+  return rs.rows.map((row) => {
+    const obj = {};
+    for (let i = 0; i < cols.length; i++) {
+      const v = row[i];
+      obj[cols[i]] = typeof v === 'bigint' ? Number(v) : v;
+    }
+    return obj;
+  });
+}
+
+function toRunResult(rs) {
+  return {
+    changes: Number(rs?.rowsAffected || 0),
+    lastInsertRowid:
+      rs?.lastInsertRowid !== undefined && rs?.lastInsertRowid !== null
+        ? Number(rs.lastInsertRowid)
+        : 0,
+  };
+}
+
+function wrapExecutor(executor) {
+  return {
+    async get(sql, ...args) {
+      const rs = await executor.execute({ sql, args: normalizeArgs(args) });
+      const rows = toPlainRows(rs);
+      return rows[0];
+    },
+    async all(sql, ...args) {
+      const rs = await executor.execute({ sql, args: normalizeArgs(args) });
+      return toPlainRows(rs);
+    },
+    async run(sql, ...args) {
+      const rs = await executor.execute({ sql, args: normalizeArgs(args) });
+      return toRunResult(rs);
+    },
+  };
+}
+
+const rootExecutor = wrapExecutor(client);
+
+const db = {
+  ...rootExecutor,
+  async exec(sql) {
+    return client.executeMultiple(sql);
+  },
+  async transaction(fn) {
+    const rawTx = await client.transaction('write');
+    try {
+      await rawTx.execute('PRAGMA foreign_keys = ON;');
+      const tx = wrapExecutor(rawTx);
+      const result = await fn(tx);
+      await rawTx.commit();
+      return result;
+    } catch (err) {
+      try {
+        await rawTx.rollback();
+      } catch {
+        // ignore rollback error if already aborted
+      }
+      throw err;
+    } finally {
+      try {
+        rawTx.close();
+      } catch {
+        // ignore
+      }
+    }
+  },
+};
+
+export async function initializeDatabase() {
+  if (!isTursoRemote) {
+    await client.execute('PRAGMA journal_mode = WAL;');
+    await client.execute('PRAGMA synchronous = NORMAL;');
+    await client.execute('PRAGMA busy_timeout = 5000;');
+  }
+  await client.execute('PRAGMA foreign_keys = ON;');
+
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -228,192 +356,175 @@ export function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_stock_movements_product ON stock_movements(product_id);
   `);
 
-  // Idempotent schema migrations for pre-existing aurexa.db instances
-  const userCols = db
-    .prepare("PRAGMA table_info('users')")
-    .all()
-    .map((c) => c.name);
+  // Idempotent schema migrations for pre-existing databases
+  const userCols = (await db.all("PRAGMA table_info('users')")).map((c) => c.name);
   if (!userCols.includes('phone')) {
-    db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
   }
   if (!userCols.includes('address')) {
-    db.exec("ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''");
   }
   if (!userCols.includes('city')) {
-    db.exec("ALTER TABLE users ADD COLUMN city TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE users ADD COLUMN city TEXT NOT NULL DEFAULT ''");
   }
   if (!userCols.includes('active')) {
-    db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    await db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
   }
   if (!userCols.includes('token_version')) {
-    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
   }
   if (!userCols.includes('avatar_url')) {
-    db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''");
   }
 
-  const orderCols = db
-    .prepare("PRAGMA table_info('orders')")
-    .all()
-    .map((c) => c.name);
+  const orderCols = (await db.all("PRAGMA table_info('orders')")).map((c) => c.name);
   if (!orderCols.includes('payment_status')) {
-    db.exec("ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid'");
+    await db.exec("ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid'");
   }
   if (!orderCols.includes('tax_amount')) {
-    db.exec('ALTER TABLE orders ADD COLUMN tax_amount REAL NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE orders ADD COLUMN tax_amount REAL NOT NULL DEFAULT 0');
   }
   if (!orderCols.includes('address_line2')) {
-    db.exec("ALTER TABLE orders ADD COLUMN address_line2 TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE orders ADD COLUMN address_line2 TEXT NOT NULL DEFAULT ''");
   }
   if (!orderCols.includes('shipping_district')) {
-    db.exec("ALTER TABLE orders ADD COLUMN shipping_district TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE orders ADD COLUMN shipping_district TEXT NOT NULL DEFAULT ''");
   }
   if (!orderCols.includes('postal_code')) {
-    db.exec("ALTER TABLE orders ADD COLUMN postal_code TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE orders ADD COLUMN postal_code TEXT NOT NULL DEFAULT ''");
   }
   if (!orderCols.includes('shipping_country')) {
-    db.exec("ALTER TABLE orders ADD COLUMN shipping_country TEXT NOT NULL DEFAULT 'United States'");
+    await db.exec("ALTER TABLE orders ADD COLUMN shipping_country TEXT NOT NULL DEFAULT 'United States'");
   }
   if (!orderCols.includes('delivery_method')) {
-    db.exec("ALTER TABLE orders ADD COLUMN delivery_method TEXT NOT NULL DEFAULT 'standard'");
+    await db.exec("ALTER TABLE orders ADD COLUMN delivery_method TEXT NOT NULL DEFAULT 'standard'");
   }
   if (!orderCols.includes('original_subtotal')) {
-    db.exec('ALTER TABLE orders ADD COLUMN original_subtotal REAL NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE orders ADD COLUMN original_subtotal REAL NOT NULL DEFAULT 0');
   }
   if (!orderCols.includes('product_discount')) {
-    db.exec('ALTER TABLE orders ADD COLUMN product_discount REAL NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE orders ADD COLUMN product_discount REAL NOT NULL DEFAULT 0');
   }
   if (!orderCols.includes('idempotency_key')) {
-    db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT DEFAULT NULL');
-    db.exec(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL'
-    );
+    await db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT DEFAULT NULL');
   }
+  await db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL'
+  );
   if (!orderCols.includes('stock_restored')) {
-    db.exec('ALTER TABLE orders ADD COLUMN stock_restored INTEGER NOT NULL DEFAULT 0');
-    db.exec("UPDATE orders SET stock_restored = 1 WHERE status = 'cancelled'");
+    await db.exec('ALTER TABLE orders ADD COLUMN stock_restored INTEGER NOT NULL DEFAULT 0');
+    await db.exec("UPDATE orders SET stock_restored = 1 WHERE status = 'cancelled'");
   }
 
-  const productCols = db
-    .prepare("PRAGMA table_info('products')")
-    .all()
-    .map((c) => c.name);
+  const productCols = (await db.all("PRAGMA table_info('products')")).map((c) => c.name);
   if (!productCols.includes('sku')) {
-    db.exec('ALTER TABLE products ADD COLUMN sku TEXT DEFAULT NULL');
+    await db.exec('ALTER TABLE products ADD COLUMN sku TEXT DEFAULT NULL');
   }
-  db.exec(
+  await db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_products_sku ON products(sku) WHERE sku IS NOT NULL AND sku != ''"
   );
   if (!productCols.includes('images_json')) {
-    db.exec("ALTER TABLE products ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'");
+    await db.exec("ALTER TABLE products ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'");
   }
   if (!productCols.includes('variations_json')) {
-    db.exec("ALTER TABLE products ADD COLUMN variations_json TEXT NOT NULL DEFAULT '{}'");
+    await db.exec("ALTER TABLE products ADD COLUMN variations_json TEXT NOT NULL DEFAULT '{}'");
   }
   if (!productCols.includes('archived')) {
-    db.exec('ALTER TABLE products ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+    await db.exec('ALTER TABLE products ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
   }
 
-  const categoryCols = db
-    .prepare("PRAGMA table_info('categories')")
-    .all()
-    .map((c) => c.name);
+  const categoryCols = (await db.all("PRAGMA table_info('categories')")).map((c) => c.name);
   if (!categoryCols.includes('image')) {
-    db.exec("ALTER TABLE categories ADD COLUMN image TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE categories ADD COLUMN image TEXT NOT NULL DEFAULT ''");
   }
   if (!categoryCols.includes('active')) {
-    db.exec('ALTER TABLE categories ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    await db.exec('ALTER TABLE categories ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
   }
 
-  const paymentCols = db
-    .prepare("PRAGMA table_info('payments')")
-    .all()
-    .map((c) => c.name);
+  const paymentCols = (await db.all("PRAGMA table_info('payments')")).map((c) => c.name);
   if (!paymentCols.includes('verification_ref')) {
-    db.exec("ALTER TABLE payments ADD COLUMN verification_ref TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE payments ADD COLUMN verification_ref TEXT NOT NULL DEFAULT ''");
   }
   if (!paymentCols.includes('verified_by')) {
-    db.exec('ALTER TABLE payments ADD COLUMN verified_by INTEGER DEFAULT NULL');
+    await db.exec('ALTER TABLE payments ADD COLUMN verified_by INTEGER DEFAULT NULL');
   }
 
-  const promoCols = db
-    .prepare("PRAGMA table_info('promo_codes')")
-    .all()
-    .map((c) => c.name);
+  const promoCols = (await db.all("PRAGMA table_info('promo_codes')")).map((c) => c.name);
   if (!promoCols.includes('discount_type')) {
-    db.exec("ALTER TABLE promo_codes ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'percentage'");
+    await db.exec("ALTER TABLE promo_codes ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'percentage'");
   }
   if (!promoCols.includes('discount_value')) {
-    db.exec('ALTER TABLE promo_codes ADD COLUMN discount_value REAL DEFAULT NULL');
+    await db.exec('ALTER TABLE promo_codes ADD COLUMN discount_value REAL DEFAULT NULL');
   }
   if (!promoCols.includes('max_discount')) {
-    db.exec('ALTER TABLE promo_codes ADD COLUMN max_discount REAL DEFAULT NULL');
+    await db.exec('ALTER TABLE promo_codes ADD COLUMN max_discount REAL DEFAULT NULL');
   }
   if (!promoCols.includes('starts_at')) {
-    db.exec('ALTER TABLE promo_codes ADD COLUMN starts_at TEXT DEFAULT NULL');
+    await db.exec('ALTER TABLE promo_codes ADD COLUMN starts_at TEXT DEFAULT NULL');
   }
   if (!promoCols.includes('expires_at')) {
-    db.exec('ALTER TABLE promo_codes ADD COLUMN expires_at TEXT DEFAULT NULL');
+    await db.exec('ALTER TABLE promo_codes ADD COLUMN expires_at TEXT DEFAULT NULL');
   }
   if (!promoCols.includes('usage_limit')) {
-    db.exec('ALTER TABLE promo_codes ADD COLUMN usage_limit INTEGER DEFAULT NULL');
+    await db.exec('ALTER TABLE promo_codes ADD COLUMN usage_limit INTEGER DEFAULT NULL');
   }
   if (!promoCols.includes('description')) {
-    db.exec("ALTER TABLE promo_codes ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+    await db.exec("ALTER TABLE promo_codes ADD COLUMN description TEXT NOT NULL DEFAULT ''");
   }
-  db.exec(
+  await db.exec(
     'UPDATE promo_codes SET discount_value = discount_percent WHERE discount_value IS NULL'
   );
 
-  const orderItemCols = db
-    .prepare("PRAGMA table_info('order_items')")
-    .all()
-    .map((c) => c.name);
+  const orderItemCols = (await db.all("PRAGMA table_info('order_items')")).map((c) => c.name);
   if (!orderItemCols.includes('selected_variations_json')) {
-    db.exec("ALTER TABLE order_items ADD COLUMN selected_variations_json TEXT NOT NULL DEFAULT '{}'");
+    await db.exec("ALTER TABLE order_items ADD COLUMN selected_variations_json TEXT NOT NULL DEFAULT '{}'");
   }
+
+  // Idempotent Foreign-Key & Query Performance Indexes
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_status_created ON orders(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
+    CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON order_items(product_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_order_id ON payments(order_id);
+    CREATE INDEX IF NOT EXISTS idx_products_category_archived ON products(category, archived);
+    CREATE INDEX IF NOT EXISTS idx_product_reviews_product_id ON product_reviews(product_id);
+    CREATE INDEX IF NOT EXISTS idx_password_reset_user_id ON password_reset_tokens(user_id);
+  `);
 
   // Backfill payment rows for any pre-existing orders without a payment record
-  const orphanOrders = db
-    .prepare(
-      'SELECT id, payment_method, payment_status, total FROM orders WHERE id NOT IN (SELECT order_id FROM payments)'
-    )
-    .all();
-  if (orphanOrders.length > 0) {
-    const insPay = db.prepare(
-      'INSERT INTO payments (transaction_id, order_id, method, amount, status, card_last4) VALUES (?, ?, ?, ?, ?, ?)'
+  const orphanOrders = await db.all(
+    'SELECT id, payment_method, payment_status, total FROM orders WHERE id NOT IN (SELECT order_id FROM payments)'
+  );
+  for (const oo of orphanOrders) {
+    await db.run(
+      'INSERT INTO payments (transaction_id, order_id, method, amount, status, card_last4) VALUES (?, ?, ?, ?, ?, ?)',
+      `TXN-${9800000 + oo.id}`,
+      oo.id,
+      oo.payment_method || 'Credit / Debit Card',
+      oo.total,
+      oo.payment_status || 'paid',
+      '4242'
     );
-    for (const oo of orphanOrders) {
-      insPay.run(
-        `TXN-${9800000 + oo.id}`,
-        oo.id,
-        oo.payment_method || 'Credit / Debit Card',
-        oo.total,
-        oo.payment_status || 'paid',
-        '4242'
-      );
-    }
   }
 
-  // Seed Users
-  const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+  // Seed Demo Customers on Fresh Empty DB (Never hardcode an administrator email or password)
+  const userCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM users'))?.cnt || 0);
   if (userCount === 0) {
-    const adminHash = bcrypt.hashSync('Admin@123', 10);
-    const customerHash = bcrypt.hashSync('Customer@123', 10);
+    const insertUserSql =
+      'INSERT INTO users (name, email, password_hash, role, phone, address, city, active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)';
 
-    const insertUser = db.prepare(
-      'INSERT INTO users (name, email, password_hash, role, phone, address, city, active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)'
-    );
-    insertUser.run(
-      'Aurexa Super Admin',
-      'admin@aurexa.com',
-      adminHash,
-      'admin',
-      '+1 (555) 900-1000',
-      '100 Aurexa HQ Plaza',
-      'San Francisco, CA'
-    );
-    insertUser.run(
+    const envAdminEmail = String(process.env.INITIAL_ADMIN_EMAIL || '').trim().toLowerCase();
+    const envAdminPass = String(process.env.INITIAL_ADMIN_PASSWORD || '');
+    const envAdminName = String(process.env.INITIAL_ADMIN_NAME || 'Aurexa Owner').trim();
+    if (envAdminEmail && envAdminPass.length >= 8) {
+      const envAdminHash = bcrypt.hashSync(envAdminPass, 10);
+      await db.run(insertUserSql, envAdminName, envAdminEmail, envAdminHash, 'admin', '', '', '');
+    }
+
+    const customerHash = bcrypt.hashSync('Customer@123', 10);
+    await db.run(
+      insertUserSql,
       'Elena Vance',
       'demo@aurexa.com',
       customerHash,
@@ -422,7 +533,8 @@ export function initializeDatabase() {
       '742 Evergreen Audio Blvd, Suite 4B',
       'San Francisco, CA 94107'
     );
-    insertUser.run(
+    await db.run(
+      insertUserSql,
       'Marcus Chen',
       'marcus.chen@esports.io',
       customerHash,
@@ -431,7 +543,8 @@ export function initializeDatabase() {
       '1900 Cyber Arena Way',
       'Austin, TX 78701'
     );
-    insertUser.run(
+    await db.run(
+      insertUserSql,
       'Sofia Alverez',
       'sofia@studioalverez.com',
       customerHash,
@@ -442,27 +555,37 @@ export function initializeDatabase() {
     );
   }
 
-  // Seed Categories (ensure all 7 multi-category departments exist even on migrated DBs)
-  const insertCat = db.prepare(
-    'INSERT OR IGNORE INTO categories (name, slug, description, icon) VALUES (?, ?, ?, ?)'
+  const catalogV2Seeded = Boolean(
+    await db.get("SELECT value FROM site_settings WHERE key = 'catalog_v2_seeded'")
   );
-  for (const c of INITIAL_CATEGORIES) {
-    insertCat.run(c.name, c.slug, c.description, c.icon);
+
+  // Seed Categories on initial setup or one-time v1->v2 migration
+  const catCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM categories'))?.cnt || 0);
+  if (catCount === 0 || !catalogV2Seeded) {
+    for (const c of INITIAL_CATEGORIES) {
+      await db.run(
+        'INSERT OR IGNORE INTO categories (name, slug, description, icon) VALUES (?, ?, ?, ?)',
+        c.name,
+        c.slug,
+        c.description,
+        c.icon
+      );
+    }
   }
 
-  // Seed Products & ensure Photography / Accessories items exist on migrated DBs
-  const prodCount = db.prepare('SELECT COUNT(*) AS cnt FROM products').get().cnt;
+  // Seed Products on empty DB or one-time v1->v2 migration
+  const prodCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM products'))?.cnt || 0);
+  const insertProductSql = `
+    INSERT INTO products (
+      name, category, brand, badge, badge_color, rating, reviews,
+      price, original_price, stock, in_stock, featured_score,
+      description, image, specs_json, colors_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `;
   if (prodCount === 0) {
-    const insertProduct = db.prepare(`
-      INSERT INTO products (
-        name, category, brand, badge, badge_color, rating, reviews,
-        price, original_price, stock, in_stock, featured_score,
-        description, image, specs_json, colors_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
     for (const p of INITIAL_PRODUCTS) {
-      insertProduct.run(
+      await db.run(
+        insertProductSql,
         p.name,
         p.category,
         p.brand,
@@ -481,24 +604,15 @@ export function initializeDatabase() {
         JSON.stringify(p.colors || ['#17191f'])
       );
     }
-  } else {
-    // Idempotently upgrade Professional Camera to Photography & insert new Photography/Accessories SKUs if missing
-    db.prepare(
+  } else if (!catalogV2Seeded) {
+    await db.run(
       "UPDATE products SET category = 'Photography' WHERE name = 'Professional Camera' AND category = 'Electronics'"
-    ).run();
-
-    const checkByName = db.prepare('SELECT id FROM products WHERE name = ?');
-    const insertExtra = db.prepare(`
-      INSERT INTO products (
-        name, category, brand, badge, badge_color, rating, reviews,
-        price, original_price, stock, in_stock, featured_score,
-        description, image, specs_json, colors_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
+    );
     for (const p of INITIAL_PRODUCTS) {
-      if (!checkByName.get(p.name)) {
-        insertExtra.run(
+      const exists = await db.get('SELECT id FROM products WHERE name = ?', p.name);
+      if (!exists) {
+        await db.run(
+          insertProductSql,
           p.name,
           p.category,
           p.brand,
@@ -520,43 +634,51 @@ export function initializeDatabase() {
     }
   }
 
-  // Seed Promo Codes
-  const promoCount = db.prepare('SELECT COUNT(*) AS cnt FROM promo_codes').get().cnt;
-  if (promoCount === 0) {
-    const insertPromo = db.prepare(
-      'INSERT INTO promo_codes (code, discount_percent, min_order, active, usage_count) VALUES (?, ?, ?, 1, ?)'
+  if (!catalogV2Seeded) {
+    await db.run(
+      "INSERT OR IGNORE INTO site_settings (key, value) VALUES ('catalog_v2_seeded', '1')"
     );
-    insertPromo.run('AUREXA10', 10, 0, 14);
-    insertPromo.run('WELCOME20', 20, 100, 8);
-    insertPromo.run('VIP30', 30, 300, 3);
+  }
+
+  // Seed Promo Codes
+  const promoCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM promo_codes'))?.cnt || 0);
+  if (promoCount === 0) {
+    const insPromoSql =
+      'INSERT INTO promo_codes (code, discount_type, discount_value, discount_percent, min_order, active, usage_count) VALUES (?, ?, ?, ?, ?, 1, ?)';
+    await db.run(insPromoSql, 'AUREXA10', 'percentage', 10, 10, 0, 14);
+    await db.run(insPromoSql, 'WELCOME20', 'percentage', 20, 20, 100, 8);
+    await db.run(insPromoSql, 'VIP30', 'percentage', 30, 30, 300, 3);
   }
 
   // Seed Orders & Payments
-  const orderCount = db.prepare('SELECT COUNT(*) AS cnt FROM orders').get().cnt;
+  const orderCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM orders'))?.cnt || 0);
   if (orderCount === 0) {
-    const insertOrder = db.prepare(`
+    const insertOrderSql = `
       INSERT INTO orders (
         order_number, user_id, customer_name, customer_email, customer_phone,
         shipping_address, shipping_city, payment_method, payment_status,
         subtotal, discount, promo_code, shipping_cost, total,
         status, is_verified, verified_at, tracking_number, delivery_notes
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    const insertItem = db.prepare(`
+    `;
+    const insertItemSql = `
       INSERT INTO order_items (
         order_id, product_id, product_name, product_image, selected_color, unit_price, quantity
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    const insertPayment = db.prepare(`
+    `;
+    const insertPaymentSql = `
       INSERT INTO payments (transaction_id, order_id, method, amount, status, card_last4)
       VALUES (?, ?, ?, ?, ?, ?)
-    `);
+    `;
 
-    const o1 = insertOrder.run(
+    const demoUserId = (await db.get('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', 'demo@aurexa.com'))?.id ?? null;
+    const marcusUserId = (await db.get('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', 'marcus.chen@esports.io'))?.id ?? null;
+    const sofiaUserId = (await db.get('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', 'sofia@studioalverez.com'))?.id ?? null;
+
+    const o1 = await db.run(
+      insertOrderSql,
       'AUX-842190',
-      2,
+      demoUserId,
       'Elena Vance',
       'demo@aurexa.com',
       '+1 (555) 234-8910',
@@ -575,7 +697,8 @@ export function initializeDatabase() {
       '',
       'Awaiting admin payment & stock verification'
     );
-    insertItem.run(
+    await db.run(
+      insertItemSql,
       o1.lastInsertRowid,
       7,
       'Aurexa Pro LED Headphones',
@@ -584,11 +707,12 @@ export function initializeDatabase() {
       249.0,
       1
     );
-    insertPayment.run('TXN-9811204', o1.lastInsertRowid, 'Credit / Debit Card', 224.1, 'paid', '4242');
+    await db.run(insertPaymentSql, 'TXN-9811204', o1.lastInsertRowid, 'Credit / Debit Card', 224.1, 'paid', '4242');
 
-    const o2 = insertOrder.run(
+    const o2 = await db.run(
+      insertOrderSql,
       'AUX-841905',
-      3,
+      marcusUserId,
       'Marcus Chen',
       'marcus.chen@esports.io',
       '+1 (555) 872-3311',
@@ -607,7 +731,8 @@ export function initializeDatabase() {
       'FDX-992817441US',
       'Courier out for delivery — signature requested'
     );
-    insertItem.run(
+    await db.run(
+      insertItemSql,
       o2.lastInsertRowid,
       2,
       'Premium Smart Watch',
@@ -616,7 +741,8 @@ export function initializeDatabase() {
       299.0,
       1
     );
-    insertItem.run(
+    await db.run(
+      insertItemSql,
       o2.lastInsertRowid,
       10,
       'AeroPulse Wireless Earbuds',
@@ -625,11 +751,12 @@ export function initializeDatabase() {
       129.0,
       1
     );
-    insertPayment.run('TXN-9809142', o2.lastInsertRowid, 'Digital Wallet', 428.0, 'paid', '');
+    await db.run(insertPaymentSql, 'TXN-9809142', o2.lastInsertRowid, 'Digital Wallet', 428.0, 'paid', '');
 
-    const o3 = insertOrder.run(
+    const o3 = await db.run(
+      insertOrderSql,
       'AUX-839412',
-      4,
+      sofiaUserId,
       'Sofia Alverez',
       'sofia@studioalverez.com',
       '+1 (555) 604-7721',
@@ -648,7 +775,8 @@ export function initializeDatabase() {
       'UPS-1Z8849200391',
       'Delivered to front concierge desk'
     );
-    insertItem.run(
+    await db.run(
+      insertItemSql,
       o3.lastInsertRowid,
       1,
       'Professional Camera',
@@ -657,15 +785,14 @@ export function initializeDatabase() {
       899.0,
       1
     );
-    insertPayment.run('TXN-9794501', o3.lastInsertRowid, 'Credit / Debit Card', 899.0, 'paid', '8819');
+    await db.run(insertPaymentSql, 'TXN-9794501', o3.lastInsertRowid, 'Credit / Debit Card', 899.0, 'paid', '8819');
   }
 
   // Seed Support Ticket
-  const ticketCount = db.prepare('SELECT COUNT(*) AS cnt FROM support_tickets').get().cnt;
+  const ticketCount = Number((await db.get('SELECT COUNT(*) AS cnt FROM support_tickets'))?.cnt || 0);
   if (ticketCount === 0) {
-    db.prepare(
-      'INSERT INTO support_tickets (ticket_number, name, email, message, status) VALUES (?, ?, ?, ?, ?)'
-    ).run(
+    await db.run(
+      'INSERT INTO support_tickets (ticket_number, name, email, message, status) VALUES (?, ?, ?, ?, ?)',
       'TKT-4091',
       'Liam Rivera',
       'liam.r@example.com',
@@ -675,33 +802,50 @@ export function initializeDatabase() {
   }
 
   // Backfill SKUs for any seeded or pre-existing products lacking an explicit SKU
-  const missingSkuProds = db
-    .prepare("SELECT id FROM products WHERE sku IS NULL OR TRIM(sku) = ''")
-    .all();
-  if (missingSkuProds.length > 0) {
-    const setSku = db.prepare('UPDATE products SET sku = ? WHERE id = ?');
-    for (const p of missingSkuProds) {
-      setSku.run(`AUX-SKU-${String(p.id).padStart(4, '0')}`, p.id);
-    }
+  const missingSkuProds = await db.all(
+    "SELECT id FROM products WHERE sku IS NULL OR TRIM(sku) = ''"
+  );
+  for (const p of missingSkuProds) {
+    await db.run('UPDATE products SET sku = ? WHERE id = ?', `AUX-SKU-${String(p.id).padStart(4, '0')}`, p.id);
   }
 
   // Seed Site Settings
-  const upsertDefaultSetting = db.prepare(
-    'INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)'
-  );
-  upsertDefaultSetting.run('store_name', 'AUREXA');
-  upsertDefaultSetting.run('support_email', 'concierge@aurexa.com');
-  upsertDefaultSetting.run('support_phone', '+1 (800) 555-0199');
-  upsertDefaultSetting.run('store_address', '742 Evergreen Audio Blvd, San Francisco, CA');
-  upsertDefaultSetting.run('currency_code', 'USD');
-  upsertDefaultSetting.run('currency_symbol', '$');
-  upsertDefaultSetting.run('free_shipping_threshold', '150');
-  upsertDefaultSetting.run('standard_shipping_fee', '12');
-  upsertDefaultSetting.run('express_shipping_fee', '24');
-  upsertDefaultSetting.run('tax_rate_percent', '0');
-  upsertDefaultSetting.run('low_stock_threshold', '10');
-  upsertDefaultSetting.run('order_processing_note', 'Orders verified within 2–4 business hours');
-  upsertDefaultSetting.run('store_status', 'live');
+  const defaultSettings = [
+    ['store_name', 'AUREXA'],
+    ['support_email', 'concierge@aurexa.com'],
+    ['support_phone', '+1 (800) 555-0199'],
+    ['store_address', '742 Evergreen Audio Blvd, San Francisco, CA'],
+    ['currency_code', 'USD'],
+    ['currency_symbol', '$'],
+    ['free_shipping_threshold', '150'],
+    ['standard_shipping_fee', '12'],
+    ['express_shipping_fee', '24'],
+    ['tax_rate_percent', '0'],
+    ['low_stock_threshold', '10'],
+    ['order_processing_note', 'Orders verified within 2–4 business hours'],
+    ['store_status', 'live'],
+  ];
+  for (const [k, v] of defaultSettings) {
+    await db.run('INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)', k, v);
+  }
+}
+
+let dbClosed = false;
+export async function checkpointAndCloseDatabase() {
+  if (dbClosed) return;
+  dbClosed = true;
+  if (!isTursoRemote) {
+    try {
+      await client.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // ignore checkpoint errors during shutdown
+    }
+  }
+  try {
+    client.close();
+  } catch {
+    // ignore close errors
+  }
 }
 
 export default db;
