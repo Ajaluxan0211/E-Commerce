@@ -3,23 +3,28 @@ import { ProductModel } from '../models/Product.js';
 import { CategoryModel } from '../models/Category.js';
 
 export const productController = {
-  getProducts(req, res) {
+  async getProducts(req, res) {
     const { category, brand, search } = req.query;
-    const products = ProductModel.findAll({ category, brand, search });
+    const products = await ProductModel.findAll({ category, brand, search });
     return res.json(products);
   },
 
-  getProductById(req, res) {
-    const product = ProductModel.findById(req.params.id);
+  async getProductById(req, res) {
+    const product = await ProductModel.findById(req.params.id);
     if (!product) return res.status(404).json({ error: 'Product not found' });
     return res.json(product);
   },
 
-  validateCart(req, res) {
+  async validateCart(req, res) {
     const { items = [] } = req.body || {};
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ valid: false, error: 'Your cart is empty', items: [] });
     }
+
+    const settingsRow = await db.get(
+      "SELECT value FROM site_settings WHERE key = 'currency_symbol'"
+    );
+    const sym = settingsRow?.value || '$';
 
     const validatedItems = [];
     const issues = [];
@@ -33,7 +38,7 @@ export const productController = {
         continue;
       }
 
-      const dbProd = item.id ? ProductModel.findById(item.id) : null;
+      const dbProd = item.id ? await ProductModel.findById(item.id) : null;
       if (!dbProd) {
         issues.push(`"${item.name || 'Product'}" is no longer available`);
         continue;
@@ -46,7 +51,7 @@ export const productController = {
       ) {
         priceChanged = true;
         issues.push(
-          `Price for "${dbProd.name}" updated from $${Number(item.price).toFixed(2)} to $${Number(dbProd.price).toFixed(2)} — please review your updated order total.`
+          `Price for "${dbProd.name}" updated from ${sym}${Number(item.price).toFixed(2)} to ${sym}${Number(dbProd.price).toFixed(2)} — please review your updated order total.`
         );
       }
 
@@ -104,9 +109,9 @@ export const productController = {
     });
   },
 
-  getAdminProducts(req, res) {
+  async getAdminProducts(req, res) {
     const { category, brand, search, status = 'all' } = req.query || {};
-    let list = ProductModel.findAll({
+    let list = await ProductModel.findAll({
       category,
       brand,
       search,
@@ -119,12 +124,16 @@ export const productController = {
     } else if (status === 'out_of_stock') {
       list = list.filter((p) => !p.archived && p.stock <= 0);
     } else if (status === 'low_stock') {
-      list = list.filter((p) => !p.archived && p.stock > 0 && p.stock <= 10);
+      const threshRow = await db.get(
+        "SELECT value FROM site_settings WHERE key = 'low_stock_threshold'"
+      );
+      const thresh = Math.max(1, Number(threshRow?.value) || 10);
+      list = list.filter((p) => !p.archived && p.stock > 0 && p.stock <= thresh);
     }
     return res.json(list);
   },
 
-  createProduct(req, res) {
+  async createProduct(req, res) {
     const { name, price } = req.body || {};
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Product name is required' });
@@ -133,7 +142,7 @@ export const productController = {
       return res.status(400).json({ error: 'A valid product price greater than 0 is required' });
     }
     try {
-      const created = ProductModel.create(req.body, req.user);
+      const created = await ProductModel.create(req.body, req.user);
       return res.status(201).json(created);
     } catch (err) {
       if (String(err.message || '').includes('UNIQUE constraint failed: products.sku')) {
@@ -143,9 +152,9 @@ export const productController = {
     }
   },
 
-  updateProduct(req, res) {
+  async updateProduct(req, res) {
     try {
-      const updated = ProductModel.update(req.params.id, req.body || {}, req.user);
+      const updated = await ProductModel.update(req.params.id, req.body || {}, req.user);
       if (!updated) return res.status(404).json({ error: 'Product not found' });
       return res.json(updated);
     } catch (err) {
@@ -156,9 +165,9 @@ export const productController = {
     }
   },
 
-  deleteProduct(req, res) {
+  async deleteProduct(req, res) {
     try {
-      const removed = ProductModel.delete(req.params.id, {
+      const removed = await ProductModel.delete(req.params.id, {
         forceHardDelete: req.query?.force === '1',
       });
       if (!removed) return res.status(404).json({ error: 'Product not found' });
@@ -178,21 +187,21 @@ export const productController = {
   },
 
   // Categories
-  getCategories(_req, res) {
-    return res.json(CategoryModel.findAll({ includeInactive: false }));
+  async getCategories(_req, res) {
+    return res.json(await CategoryModel.findAll({ includeInactive: false }));
   },
 
-  getAdminCategories(_req, res) {
-    return res.json(CategoryModel.findAll({ includeInactive: true }));
+  async getAdminCategories(_req, res) {
+    return res.json(await CategoryModel.findAll({ includeInactive: true }));
   },
 
-  createCategory(req, res) {
+  async createCategory(req, res) {
     const { name, description, icon, image, active } = req.body || {};
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Category name is required' });
     }
     try {
-      const created = CategoryModel.create({ name, description, icon, image, active });
+      const created = await CategoryModel.create({ name, description, icon, image, active });
       return res.status(201).json(created);
     } catch (err) {
       if (String(err.message || '').includes('UNIQUE')) {
@@ -202,9 +211,9 @@ export const productController = {
     }
   },
 
-  updateCategory(req, res) {
+  async updateCategory(req, res) {
     try {
-      const updated = CategoryModel.update(req.params.id, req.body || {});
+      const updated = await CategoryModel.update(req.params.id, req.body || {});
       if (!updated) return res.status(404).json({ error: 'Category not found' });
       return res.json(updated);
     } catch (err) {
@@ -215,9 +224,9 @@ export const productController = {
     }
   },
 
-  deleteCategory(req, res) {
+  async deleteCategory(req, res) {
     try {
-      const removed = CategoryModel.delete(req.params.id);
+      const removed = await CategoryModel.delete(req.params.id);
       if (!removed) return res.status(404).json({ error: 'Category not found' });
       return res.json({ deleted: true, id: removed.id, name: removed.name });
     } catch (err) {
@@ -229,11 +238,12 @@ export const productController = {
   },
 
   // Product Customer Reviews
-  getProductReviews(req, res) {
+  async getProductReviews(req, res) {
     const productId = Number(req.params.id);
-    const rows = db
-      .prepare('SELECT * FROM product_reviews WHERE product_id = ? ORDER BY id DESC')
-      .all(productId);
+    const rows = await db.all(
+      'SELECT * FROM product_reviews WHERE product_id = ? ORDER BY id DESC',
+      productId
+    );
     return res.json(
       rows.map((r) => ({
         id: `db-${r.id}`,
@@ -245,40 +255,61 @@ export const productController = {
     );
   },
 
-  addProductReview(req, res) {
+  async addProductReview(req, res) {
     const productId = Number(req.params.id);
-    const product = ProductModel.findById(productId);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return res.status(400).json({ error: 'Invalid product ID' });
+    }
+    const product = await ProductModel.findById(productId);
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const { name, rating = 5, comment } = req.body || {};
-    if (!name || !String(name).trim() || !comment || !String(comment).trim()) {
-      return res.status(400).json({ error: 'Name and review comment are required' });
+    const cleanName = String(name || '').trim();
+    const cleanComment = String(comment || '').trim();
+    if (cleanName.length < 2 || cleanComment.length < 3) {
+      return res
+        .status(400)
+        .json({ error: 'Reviewer name (2+ chars) and review comment (3+ chars) are required' });
+    }
+    if (cleanName.length > 80 || cleanComment.length > 1500) {
+      return res
+        .status(400)
+        .json({ error: 'Reviewer name (max 80 chars) or comment (max 1500 chars) is too long' });
     }
     const cleanRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
 
-    const result = db
-      .prepare(
-        'INSERT INTO product_reviews (product_id, author_name, rating, comment) VALUES (?, ?, ?, ?)'
-      )
-      .run(productId, String(name).trim(), cleanRating, String(comment).trim());
+    const created = await db.transaction(async (tx) => {
+      const freshProd = await tx.get(
+        'SELECT rating, reviews FROM products WHERE id = ?',
+        productId
+      );
+      const prevReviews = Math.max(0, Number(freshProd?.reviews ?? product.reviews ?? 0));
+      const prevRating = Number(freshProd?.rating ?? product.rating ?? 5);
 
-    // Recalculate product rating & review count cleanly
-    const nextCount = Number(product.reviews || 0) + 1;
-    const nextAvg =
-      Math.round(
-        ((Number(product.rating || 5) * Number(product.reviews || 0) + cleanRating) / nextCount) *
-          10
-      ) / 10;
+      const result = await tx.run(
+        'INSERT INTO product_reviews (product_id, author_name, rating, comment) VALUES (?, ?, ?, ?)',
+        productId,
+        cleanName,
+        cleanRating,
+        cleanComment
+      );
 
-    db.prepare('UPDATE products SET reviews = ?, rating = ? WHERE id = ?').run(
-      nextCount,
-      nextAvg,
-      productId
-    );
+      const nextCount = prevReviews + 1;
+      const nextAvg =
+        Math.round(((prevRating * prevReviews + cleanRating) / nextCount) * 10) / 10;
 
-    const created = db
-      .prepare('SELECT * FROM product_reviews WHERE id = ?')
-      .get(Number(result.lastInsertRowid));
+      await tx.run(
+        'UPDATE products SET reviews = ?, rating = ? WHERE id = ?',
+        nextCount,
+        nextAvg,
+        productId
+      );
+
+      return tx.get(
+        'SELECT * FROM product_reviews WHERE id = ?',
+        Number(result.lastInsertRowid)
+      );
+    });
 
     return res.status(201).json({
       id: `db-${created.id}`,

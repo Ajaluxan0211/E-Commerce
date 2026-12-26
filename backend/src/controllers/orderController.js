@@ -5,6 +5,62 @@ import {
   ALLOWED_DELIVERY_METHODS,
 } from '../models/Order.js';
 import { UserModel } from '../models/User.js';
+import { tryVerifyTokenSilent } from '../middleware/authMiddleware.js';
+
+function toPublicTrackedOrder(order) {
+  if (!order) return null;
+  const cityOnly = order.customer?.cityName || order.customer?.city || '';
+  const countryOnly = order.customer?.country || '';
+  return {
+    id: order.id,
+    orderId: order.orderId,
+    orderNumber: order.orderNumber,
+    userId: null,
+    isOwner: false,
+    customer: {
+      city: [cityOnly, countryOnly].filter(Boolean).join(', ') || cityOnly,
+      cityName: cityOnly,
+      country: countryOnly,
+    },
+    deliveryMethod: order.deliveryMethod,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    payment: order.payment
+      ? {
+          method: order.payment.method,
+          amount: order.payment.amount,
+          status: order.payment.status,
+          paidAt: order.payment.paidAt,
+        }
+      : null,
+    originalSubtotal: order.originalSubtotal,
+    productDiscount: order.productDiscount,
+    subtotal: order.subtotal,
+    discount: order.discount,
+    promoCode: order.promoCode,
+    shippingCost: order.shippingCost,
+    taxAmount: order.taxAmount,
+    total: order.total,
+    status: order.status,
+    isVerified: order.isVerified,
+    verifiedAt: order.verifiedAt,
+    trackingNumber: order.trackingNumber,
+    deliveryNotes: order.deliveryNotes,
+    estimatedDelivery: order.estimatedDelivery,
+    deliveredAt: order.deliveredAt,
+    statusHistory: (order.statusHistory || []).map((h) => ({
+      id: h.id,
+      fromStatus: h.fromStatus,
+      toStatus: h.toStatus,
+      note: h.note,
+      actorName: h.fromStatus === null ? 'Customer' : h.actorName,
+      createdAt: h.createdAt,
+    })),
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    items: order.items,
+  };
+}
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_CHARS_REGEX = /^[0-9+\-\s()]{7,25}$/;
@@ -65,7 +121,7 @@ function validateCheckoutInput({ customer = {}, deliveryMethod = 'standard', pay
 }
 
 export const orderController = {
-  createOrder(req, res) {
+  async createOrder(req, res) {
     const {
       userId: bodyUserId,
       items = [],
@@ -79,7 +135,7 @@ export const orderController = {
     // 1. Verify authenticated customer identity & prevent creating orders for other users
     let verifiedUserId = null;
     if (req.user) {
-      const dbUser = UserModel.findById(req.user.id);
+      const dbUser = await UserModel.findById(req.user.id);
       if (!dbUser) {
         return res.status(401).json({ error: 'Authenticated user account no longer exists' });
       }
@@ -105,7 +161,7 @@ export const orderController = {
     // 2. Prevent duplicate order submissions via idempotency key
     const idemKey = idempotencyKey || req.headers['x-idempotency-key'] || null;
     if (idemKey) {
-      const existingOrder = OrderModel.findByIdempotencyKey(idemKey);
+      const existingOrder = await OrderModel.findByIdempotencyKey(idemKey);
       if (existingOrder) {
         return res.status(409).json({
           error: 'This order has already been submitted',
@@ -128,7 +184,7 @@ export const orderController = {
 
     // 4. Create order transactionally with authoritative DB prices & stock
     try {
-      const created = OrderModel.create({
+      const created = await OrderModel.create({
         userId: verifiedUserId,
         items,
         promoCode,
@@ -146,11 +202,11 @@ export const orderController = {
     }
   },
 
-  getMyOrders(req, res) {
+  async getMyOrders(req, res) {
     const { paginated, search, status, sort, page, limit } = req.query || {};
     if (paginated === '1' || paginated === 'true' || page !== undefined) {
       return res.json(
-        OrderModel.queryByUser(req.user.id, req.user.email, {
+        await OrderModel.queryByUser(req.user.id, req.user.email, {
           search,
           status,
           sort,
@@ -159,19 +215,19 @@ export const orderController = {
         })
       );
     }
-    const list = OrderModel.findByUser(req.user.id, req.user.email);
+    const list = await OrderModel.findByUser(req.user.id, req.user.email);
     return res.json(list);
   },
 
-  getMyOrderDetail(req, res) {
+  async getMyOrderDetail(req, res) {
     const ref = String(req.params.orderRef || '').trim();
     if (!ref) {
       return res.status(400).json({ error: 'Order reference is required' });
     }
 
     const found = /^\d+$/.test(ref)
-      ? OrderModel.findById(Number(ref))
-      : OrderModel.findByOrderNumber(ref);
+      ? await OrderModel.findById(Number(ref))
+      : await OrderModel.findByOrderNumber(ref);
 
     if (!found) {
       return res.status(404).json({ error: `Order ${ref} not found` });
@@ -195,18 +251,35 @@ export const orderController = {
     return res.json(found);
   },
 
-  trackOrder(req, res) {
-    const found = OrderModel.findByOrderNumber(req.params.orderNumber);
+  async trackOrder(req, res) {
+    const found = await OrderModel.findByOrderNumber(req.params.orderNumber);
     if (!found) {
       return res.status(404).json({ error: `Order ${req.params.orderNumber} not found` });
     }
-    return res.json(found);
+
+    const caller = await tryVerifyTokenSilent(req);
+    const isAdmin = caller?.role === 'admin';
+    const isOwner = Boolean(
+      caller &&
+        ((found.userId !== null &&
+          found.userId !== undefined &&
+          Number(found.userId) === Number(caller.id)) ||
+          ((found.userId === null || found.userId === undefined) &&
+            String(found.customer?.email || '').toLowerCase() ===
+              String(caller.email || '').toLowerCase()))
+    );
+
+    if (isAdmin || isOwner) {
+      return res.json({ ...found, isOwner });
+    }
+
+    return res.json(toPublicTrackedOrder(found));
   },
 
-  getAllOrders(req, res) {
+  async getAllOrders(req, res) {
     const { status, paymentStatus, search, dateFrom, dateTo } = req.query || {};
     return res.json(
-      OrderModel.adminQuery({
+      await OrderModel.adminQuery({
         status,
         paymentStatus,
         search,
@@ -216,16 +289,16 @@ export const orderController = {
     );
   },
 
-  getAdminOrderDetail(req, res) {
+  async getAdminOrderDetail(req, res) {
     const ref = String(req.params.id || '').trim();
     const found = /^\d+$/.test(ref)
-      ? OrderModel.findById(Number(ref))
-      : OrderModel.findByOrderNumber(ref);
+      ? await OrderModel.findById(Number(ref))
+      : await OrderModel.findByOrderNumber(ref);
     if (!found) return res.status(404).json({ error: 'Order not found' });
     return res.json(found);
   },
 
-  updateOrderStatus(req, res) {
+  async updateOrderStatus(req, res) {
     const { status, paymentStatus } = req.body || {};
     if (status && !ALLOWED_ORDER_STATUSES.includes(status)) {
       return res.status(400).json({ error: `Invalid order status: ${status}` });
@@ -235,7 +308,7 @@ export const orderController = {
     }
 
     try {
-      const updated = OrderModel.updateStatusAndPayment(
+      const updated = await OrderModel.updateStatusAndPayment(
         req.params.id,
         req.body || {},
         req.user
