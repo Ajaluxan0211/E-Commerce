@@ -74,7 +74,7 @@ export function formatProduct(row) {
 }
 
 export const ProductModel = {
-  findAll({ category, brand, search, includeArchived = false } = {}) {
+  async findAll({ category, brand, search, includeArchived = false } = {}) {
     let sql = 'SELECT * FROM products WHERE 1=1';
     const params = [];
 
@@ -91,35 +91,38 @@ export const ProductModel = {
     }
     if (search) {
       sql +=
-        ' AND (LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(brand) LIKE ? OR LOWER(COALESCE(sku, \'\')) LIKE ?)';
+        " AND (LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(brand) LIKE ? OR LOWER(COALESCE(sku, '')) LIKE ?)";
       const q = `%${String(search).toLowerCase()}%`;
       params.push(q, q, q, q);
     }
 
     sql += ' ORDER BY featured_score DESC, id DESC';
-    return db.prepare(sql).all(...params).map(formatProduct);
+    const rows = await db.all(sql, ...params);
+    return rows.map(formatProduct);
   },
 
-  findById(id, { includeArchived = false } = {}) {
-    const row = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(id));
+  async findById(id, { includeArchived = false } = {}) {
+    const row = await db.get('SELECT * FROM products WHERE id = ?', Number(id));
     if (!row) return null;
     if (!includeArchived && row.archived) return null;
     return formatProduct(row);
   },
 
-  findBySku(sku, excludeId = null) {
+  async findBySku(sku, excludeId = null) {
     const clean = String(sku || '').trim();
     if (!clean) return null;
     const row =
       excludeId !== null
-        ? db
-            .prepare('SELECT * FROM products WHERE UPPER(sku) = UPPER(?) AND id != ?')
-            .get(clean, Number(excludeId))
-        : db.prepare('SELECT * FROM products WHERE UPPER(sku) = UPPER(?)').get(clean);
+        ? await db.get(
+            'SELECT * FROM products WHERE UPPER(sku) = UPPER(?) AND id != ?',
+            clean,
+            Number(excludeId)
+          )
+        : await db.get('SELECT * FROM products WHERE UPPER(sku) = UPPER(?)', clean);
     return formatProduct(row);
   },
 
-  create(payload, adminUser = null) {
+  async create(payload, adminUser = null) {
     const {
       sku,
       name,
@@ -162,7 +165,7 @@ export const ProductModel = {
     const cleanStock = Math.floor(numStock);
 
     const cleanSku = sku && String(sku).trim() ? String(sku).trim().toUpperCase() : null;
-    if (cleanSku && this.findBySku(cleanSku)) {
+    if (cleanSku && (await this.findBySku(cleanSku))) {
       const dupErr = new Error(`A product with SKU "${cleanSku}" already exists`);
       dupErr.status = 409;
       throw dupErr;
@@ -195,51 +198,50 @@ export const ProductModel = {
     const cleanVariations = normalizeVariations(variations);
     const isArchived = archived ? 1 : 0;
 
-    db.exec('BEGIN');
-    try {
-      const res = db
-        .prepare(`
+    const newId = await db.transaction(async (tx) => {
+      const res = await tx.run(
+        `
           INSERT INTO products (
             sku, name, category, brand, badge, badge_color, rating, reviews,
             price, original_price, stock, in_stock, archived, featured_score,
             description, image, images_json, specs_json, colors_json, variations_json
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          cleanSku,
-          String(name).trim(),
-          String(category).trim(),
-          String(brand).trim(),
-          String(badge).trim(),
-          resolvedBadgeColor,
-          Number(rating) || 4.8,
-          Math.max(0, Number(reviews) || 0),
-          Math.round(numPrice * 100) / 100,
-          Math.round(numOrig * 100) / 100,
-          cleanStock,
-          !isArchived && cleanStock > 0 ? 1 : 0,
-          isArchived,
-          Number(featuredScore) || 88,
-          String(description || '').trim(),
-          primaryImg,
-          JSON.stringify(galleryImgs),
-          JSON.stringify(parsedSpecs),
-          JSON.stringify(parsedColors.length ? parsedColors : ['#17191f']),
-          JSON.stringify(cleanVariations)
-        );
+        `,
+        cleanSku,
+        String(name).trim(),
+        String(category).trim(),
+        String(brand).trim(),
+        String(badge).trim(),
+        resolvedBadgeColor,
+        Number(rating) || 4.8,
+        Math.max(0, Number(reviews) || 0),
+        Math.round(numPrice * 100) / 100,
+        Math.round(numOrig * 100) / 100,
+        cleanStock,
+        !isArchived && cleanStock > 0 ? 1 : 0,
+        isArchived,
+        Number(featuredScore) || 88,
+        String(description || '').trim(),
+        primaryImg,
+        JSON.stringify(galleryImgs),
+        JSON.stringify(parsedSpecs),
+        JSON.stringify(parsedColors.length ? parsedColors : ['#17191f']),
+        JSON.stringify(cleanVariations)
+      );
 
-      const newId = Number(res.lastInsertRowid);
-      const finalSku = cleanSku || `AUX-SKU-${String(newId).padStart(4, '0')}`;
+      const createdId = Number(res.lastInsertRowid);
+      const finalSku = cleanSku || `AUX-SKU-${String(createdId).padStart(4, '0')}`;
       if (!cleanSku) {
-        db.prepare('UPDATE products SET sku = ? WHERE id = ?').run(finalSku, newId);
+        await tx.run('UPDATE products SET sku = ? WHERE id = ?', finalSku, createdId);
       }
 
-      db.prepare(`
-        INSERT INTO stock_movements (
-          product_id, sku, previous_stock, change_qty, new_stock, reason, note, admin_id, admin_name
-        ) VALUES (?, ?, 0, ?, ?, 'initial_stock', 'Initial catalog stock', ?, ?)
-      `).run(
-        newId,
+      await tx.run(
+        `
+          INSERT INTO stock_movements (
+            product_id, sku, previous_stock, change_qty, new_stock, reason, note, admin_id, admin_name
+          ) VALUES (?, ?, 0, ?, ?, 'initial_stock', 'Initial catalog stock', ?, ?)
+        `,
+        createdId,
         finalSku,
         cleanStock,
         cleanStock,
@@ -247,16 +249,14 @@ export const ProductModel = {
         adminUser?.name || 'Admin'
       );
 
-      db.exec('COMMIT');
-      return this.findById(newId, { includeArchived: true });
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+      return createdId;
+    });
+
+    return this.findById(newId, { includeArchived: true });
   },
 
-  update(id, payload, adminUser = null) {
-    const current = this.findById(id, { includeArchived: true });
+  async update(id, payload, adminUser = null) {
+    const current = await this.findById(id, { includeArchived: true });
     if (!current) return null;
 
     const numPrice = payload.price !== undefined ? Number(payload.price) : current.price;
@@ -283,7 +283,7 @@ export const ProductModel = {
         ? String(payload.sku).trim().toUpperCase()
         : current.sku;
 
-    if (nextSku && this.findBySku(nextSku, id)) {
+    if (nextSku && (await this.findBySku(nextSku, id))) {
       const dupErr = new Error(`A product with SKU "${nextSku}" already exists`);
       dupErr.status = 409;
       throw dupErr;
@@ -345,17 +345,17 @@ export const ProductModel = {
           ? 1
           : 0;
 
-    db.exec('BEGIN');
-    try {
-      db.prepare(`
-        UPDATE products SET
-          sku = ?, name = ?, category = ?, brand = ?, badge = ?, badge_color = ?,
-          rating = ?, reviews = ?, price = ?, original_price = ?,
-          stock = ?, in_stock = ?, archived = ?, featured_score = ?, description = ?,
-          image = ?, images_json = ?, specs_json = ?, colors_json = ?, variations_json = ?,
-          updated_at = datetime('now')
-        WHERE id = ?
-      `).run(
+    await db.transaction(async (tx) => {
+      await tx.run(
+        `
+          UPDATE products SET
+            sku = ?, name = ?, category = ?, brand = ?, badge = ?, badge_color = ?,
+            rating = ?, reviews = ?, price = ?, original_price = ?,
+            stock = ?, in_stock = ?, archived = ?, featured_score = ?, description = ?,
+            image = ?, images_json = ?, specs_json = ?, colors_json = ?, variations_json = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `,
         nextSku,
         payload.name !== undefined ? String(payload.name).trim() : current.name,
         payload.category !== undefined ? String(payload.category).trim() : current.category,
@@ -380,11 +380,12 @@ export const ProductModel = {
       );
 
       if (cleanStock !== current.stock) {
-        db.prepare(`
-          INSERT INTO stock_movements (
-            product_id, sku, previous_stock, change_qty, new_stock, reason, note, admin_id, admin_name
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
+        await tx.run(
+          `
+            INSERT INTO stock_movements (
+              product_id, sku, previous_stock, change_qty, new_stock, reason, note, admin_id, admin_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
           Number(id),
           nextSku,
           current.stock,
@@ -396,45 +397,44 @@ export const ProductModel = {
           adminUser?.name || 'Admin'
         );
       }
+    });
 
-      db.exec('COMMIT');
-      return this.findById(id, { includeArchived: true });
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    return this.findById(id, { includeArchived: true });
   },
 
-  delete(id, { forceHardDelete = false } = {}) {
-    const existing = this.findById(id, { includeArchived: true });
+  async delete(id, { forceHardDelete = false } = {}) {
+    const existing = await this.findById(id, { includeArchived: true });
     if (!existing) return null;
 
-    const orderRefs = db
-      .prepare('SELECT COUNT(*) AS cnt FROM order_items WHERE product_id = ?')
-      .get(Number(id)).cnt;
+    const orderRefsRow = await db.get(
+      'SELECT COUNT(*) AS cnt FROM order_items WHERE product_id = ?',
+      Number(id)
+    );
+    const orderRefs = Number(orderRefsRow?.cnt || 0);
 
     if (orderRefs > 0 && !forceHardDelete) {
-      db.prepare(
-        "UPDATE products SET archived = 1, in_stock = 0, updated_at = datetime('now') WHERE id = ?"
-      ).run(Number(id));
+      await db.run(
+        "UPDATE products SET archived = 1, in_stock = 0, updated_at = datetime('now') WHERE id = ?",
+        Number(id)
+      );
       return {
         ...existing,
         archived: true,
         softArchived: true,
-        orderRefs: Number(orderRefs),
+        orderRefs,
       };
     }
 
-    db.prepare('DELETE FROM products WHERE id = ?').run(Number(id));
+    await db.run('DELETE FROM products WHERE id = ?', Number(id));
     return {
       ...existing,
       softArchived: false,
-      orderRefs: Number(orderRefs),
+      orderRefs,
     };
   },
 
   // ==================== TRANSACTION-SAFE INVENTORY MANAGEMENT ====================
-  adjustInventory({
+  async adjustInventory({
     productId,
     mode = 'delta',
     quantity,
@@ -452,11 +452,11 @@ export const ProductModel = {
       throw new Error('Stock adjustment quantity must be an integer');
     }
 
-    db.exec('BEGIN');
-    try {
-      const row = db
-        .prepare('SELECT id, sku, name, stock, archived FROM products WHERE id = ?')
-        .get(Number(productId));
+    const movementId = await db.transaction(async (tx) => {
+      const row = await tx.get(
+        'SELECT id, sku, name, stock, archived FROM products WHERE id = ?',
+        Number(productId)
+      );
       if (!row) {
         const notFound = new Error('Product not found');
         notFound.status = 404;
@@ -475,64 +475,69 @@ export const ProductModel = {
       const delta = nextStock - prevStock;
       const inStock = !row.archived && nextStock > 0 ? 1 : 0;
 
-      db.prepare(`
-        UPDATE products
-        SET stock = ?, in_stock = ?, updated_at = datetime('now')
-        WHERE id = ?
-      `).run(nextStock, inStock, Number(productId));
+      await tx.run(
+        `
+          UPDATE products
+          SET stock = ?, in_stock = ?, updated_at = datetime('now')
+          WHERE id = ?
+        `,
+        nextStock,
+        inStock,
+        Number(productId)
+      );
 
       const sku = row.sku || `AUX-SKU-${String(row.id).padStart(4, '0')}`;
-      const movRes = db
-        .prepare(`
+      const movRes = await tx.run(
+        `
           INSERT INTO stock_movements (
             product_id, sku, previous_stock, change_qty, new_stock, reason, note, admin_id, admin_name
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          Number(productId),
-          sku,
-          prevStock,
-          delta,
-          nextStock,
-          cleanReason,
-          String(note || '').trim(),
-          adminUser?.id || null,
-          adminUser?.name || 'Administrator'
-        );
+        `,
+        Number(productId),
+        sku,
+        prevStock,
+        delta,
+        nextStock,
+        cleanReason,
+        String(note || '').trim(),
+        adminUser?.id || null,
+        adminUser?.name || 'Administrator'
+      );
 
-      db.exec('COMMIT');
-      return {
-        product: this.findById(productId, { includeArchived: true }),
-        movementId: Number(movRes.lastInsertRowid),
-      };
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+      return Number(movRes.lastInsertRowid);
+    });
+
+    return {
+      product: await this.findById(productId, { includeArchived: true }),
+      movementId,
+    };
   },
 
-  listStockMovements({ productId = null, limit = 80 } = {}) {
+  async listStockMovements({ productId = null, limit = 80 } = {}) {
     const safeLimit = Math.min(250, Math.max(1, Number(limit) || 80));
     const rows = productId
-      ? db
-          .prepare(`
+      ? await db.all(
+          `
             SELECT sm.*, p.name AS product_name, p.image AS product_image, p.category AS product_category
             FROM stock_movements sm
             LEFT JOIN products p ON p.id = sm.product_id
             WHERE sm.product_id = ?
             ORDER BY sm.id DESC
             LIMIT ?
-          `)
-          .all(Number(productId), safeLimit)
-      : db
-          .prepare(`
+          `,
+          Number(productId),
+          safeLimit
+        )
+      : await db.all(
+          `
             SELECT sm.*, p.name AS product_name, p.image AS product_image, p.category AS product_category
             FROM stock_movements sm
             LEFT JOIN products p ON p.id = sm.product_id
             ORDER BY sm.id DESC
             LIMIT ?
-          `)
-          .all(safeLimit);
+          `,
+          safeLimit
+        );
 
     return rows.map((r) => ({
       id: r.id,

@@ -46,19 +46,17 @@ export function hashResetToken(rawToken) {
 }
 
 export const UserModel = {
-  findByEmailWithHash(email) {
-    return db
-      .prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)')
-      .get(String(email || '').trim());
+  async findByEmailWithHash(email) {
+    return db.get('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', String(email || '').trim());
   },
 
-  findById(id) {
-    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+  async findById(id) {
+    const row = await db.get('SELECT * FROM users WHERE id = ?', Number(id));
     return formatUser(row);
   },
 
-  findAuthRecordById(id) {
-    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+  async findAuthRecordById(id) {
+    const row = await db.get('SELECT * FROM users WHERE id = ?', Number(id));
     if (!row) return null;
     return {
       ...formatUser(row),
@@ -66,39 +64,37 @@ export const UserModel = {
     };
   },
 
-  create({ name, email, password, role = 'customer', phone = '', address = '', city = '' }) {
+  async create({ name, email, password, role = 'customer', phone = '', address = '', city = '' }) {
     const hash = bcrypt.hashSync(String(password), BCRYPT_ROUNDS);
     const normalizedEmail = String(email).trim().toLowerCase();
     // Public registration callers pass 'customer'; guard against accidental role escalation
     const safeRole = role === 'admin' ? 'admin' : 'customer';
-    const res = db
-      .prepare(
-        'INSERT INTO users (name, email, password_hash, role, phone, address, city, active, token_version) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)'
-      )
-      .run(
-        String(name).trim(),
-        normalizedEmail,
-        hash,
-        safeRole,
-        String(phone).trim(),
-        String(address).trim(),
-        String(city).trim()
-      );
+    const res = await db.run(
+      'INSERT INTO users (name, email, password_hash, role, phone, address, city, active, token_version) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)',
+      String(name).trim(),
+      normalizedEmail,
+      hash,
+      safeRole,
+      String(phone).trim(),
+      String(address).trim(),
+      String(city).trim()
+    );
     return this.findAuthRecordById(res.lastInsertRowid);
   },
 
-  updateProfile(id, { name, email, phone, address, city, avatarUrl }) {
-    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+  async updateProfile(id, { name, email, phone, address, city, avatarUrl }) {
+    const existing = await db.get('SELECT * FROM users WHERE id = ?', Number(id));
     if (!existing) return null;
 
     const nextEmail =
       email !== undefined ? String(email).trim().toLowerCase() : existing.email;
 
-    db.prepare(`
-      UPDATE users
-      SET name = ?, email = ?, phone = ?, address = ?, city = ?, avatar_url = ?
-      WHERE id = ?
-    `).run(
+    await db.run(
+      `
+        UPDATE users
+        SET name = ?, email = ?, phone = ?, address = ?, city = ?, avatar_url = ?
+        WHERE id = ?
+      `,
       name !== undefined ? String(name).trim() : existing.name,
       nextEmail,
       phone !== undefined ? String(phone).trim() : existing.phone,
@@ -112,83 +108,83 @@ export const UserModel = {
   },
 
   // ==================== SAVED SHIPPING ADDRESSES ====================
-  listAddresses(userId) {
-    const rows = db
-      .prepare(
-        'SELECT * FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC'
-      )
-      .all(Number(userId));
+  async listAddresses(userId) {
+    const rows = await db.all(
+      'SELECT * FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC',
+      Number(userId)
+    );
     return rows.map(formatAddress);
   },
 
-  findAddressById(addressId) {
-    const row = db
-      .prepare('SELECT * FROM user_addresses WHERE id = ?')
-      .get(Number(addressId));
+  async findAddressById(addressId) {
+    const row = await db.get('SELECT * FROM user_addresses WHERE id = ?', Number(addressId));
     return formatAddress(row);
   },
 
-  createAddress(userId, payload) {
+  async createAddress(userId, payload) {
     const uid = Number(userId);
-    const existingCount = db
-      .prepare('SELECT COUNT(*) AS cnt FROM user_addresses WHERE user_id = ?')
-      .get(uid).cnt;
+    const existingCountRow = await db.get(
+      'SELECT COUNT(*) AS cnt FROM user_addresses WHERE user_id = ?',
+      uid
+    );
+    const existingCount = Number(existingCountRow?.cnt || 0);
     const makeDefault = existingCount === 0 || Boolean(payload.isDefault);
 
-    db.exec('BEGIN');
-    try {
+    const newAddrId = await db.transaction(async (tx) => {
       if (makeDefault) {
-        db.prepare('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?').run(uid);
+        await tx.run('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?', uid);
       }
 
-      const res = db
-        .prepare(`
+      const res = await tx.run(
+        `
           INSERT INTO user_addresses (
             user_id, label, full_name, phone, address_line1, address_line2,
             city, district, postal_code, country, is_default, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        `)
-        .run(
-          uid,
-          String(payload.label || 'Home').trim(),
-          String(payload.fullName).trim(),
-          String(payload.phone).trim(),
-          String(payload.addressLine1).trim(),
-          String(payload.addressLine2 || '').trim(),
-          String(payload.city).trim(),
-          String(payload.district).trim(),
-          String(payload.postalCode).trim(),
-          String(payload.country || 'United States').trim(),
-          makeDefault ? 1 : 0
-        );
+        `,
+        uid,
+        String(payload.label || 'Home').trim(),
+        String(payload.fullName).trim(),
+        String(payload.phone).trim(),
+        String(payload.addressLine1).trim(),
+        String(payload.addressLine2 || '').trim(),
+        String(payload.city).trim(),
+        String(payload.district).trim(),
+        String(payload.postalCode).trim(),
+        String(payload.country || 'United States').trim(),
+        makeDefault ? 1 : 0
+      );
 
       if (makeDefault) {
-        db.prepare('UPDATE users SET address = ?, city = ? WHERE id = ?').run(
+        await tx.run(
+          'UPDATE users SET address = ?, city = ? WHERE id = ?',
           String(payload.addressLine1).trim(),
           String(payload.city).trim(),
           uid
         );
       }
 
-      db.exec('COMMIT');
-      return this.findAddressById(res.lastInsertRowid);
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+      return Number(res.lastInsertRowid);
+    });
+
+    return this.findAddressById(newAddrId);
   },
 
-  updateAddress(userId, addressId, payload) {
+  async updateAddress(userId, addressId, payload) {
     const uid = Number(userId);
     const aid = Number(addressId);
-    const existing = db
-      .prepare('SELECT * FROM user_addresses WHERE id = ? AND user_id = ?')
-      .get(aid, uid);
+    const existing = await db.get(
+      'SELECT * FROM user_addresses WHERE id = ? AND user_id = ?',
+      aid,
+      uid
+    );
     if (!existing) return null;
 
-    const totalForUser = db
-      .prepare('SELECT COUNT(*) AS cnt FROM user_addresses WHERE user_id = ?')
-      .get(uid).cnt;
+    const totalRow = await db.get(
+      'SELECT COUNT(*) AS cnt FROM user_addresses WHERE user_id = ?',
+      uid
+    );
+    const totalForUser = Number(totalRow?.cnt || 0);
 
     const makeDefault =
       totalForUser <= 1
@@ -204,19 +200,19 @@ export const UserModel = {
     const nextCity =
       payload.city !== undefined ? String(payload.city).trim() : existing.city;
 
-    db.exec('BEGIN');
-    try {
+    await db.transaction(async (tx) => {
       if (makeDefault) {
-        db.prepare('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?').run(uid);
+        await tx.run('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?', uid);
       }
 
-      db.prepare(`
-        UPDATE user_addresses
-        SET label = ?, full_name = ?, phone = ?, address_line1 = ?, address_line2 = ?,
-            city = ?, district = ?, postal_code = ?, country = ?, is_default = ?,
-            updated_at = datetime('now')
-        WHERE id = ? AND user_id = ?
-      `).run(
+      await tx.run(
+        `
+          UPDATE user_addresses
+          SET label = ?, full_name = ?, phone = ?, address_line1 = ?, address_line2 = ?,
+              city = ?, district = ?, postal_code = ?, country = ?, is_default = ?,
+              updated_at = datetime('now')
+          WHERE id = ? AND user_id = ?
+        `,
         payload.label !== undefined ? String(payload.label).trim() : existing.label,
         payload.fullName !== undefined ? String(payload.fullName).trim() : existing.full_name,
         payload.phone !== undefined ? String(payload.phone).trim() : existing.phone,
@@ -236,85 +232,78 @@ export const UserModel = {
       );
 
       if (makeDefault) {
-        db.prepare('UPDATE users SET address = ?, city = ? WHERE id = ?').run(
-          nextLine1,
-          nextCity,
-          uid
-        );
+        await tx.run('UPDATE users SET address = ?, city = ? WHERE id = ?', nextLine1, nextCity, uid);
       }
+    });
 
-      db.exec('COMMIT');
-      return this.findAddressById(aid);
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    return this.findAddressById(aid);
   },
 
-  setDefaultAddress(userId, addressId) {
+  async setDefaultAddress(userId, addressId) {
     const uid = Number(userId);
     const aid = Number(addressId);
-    const existing = db
-      .prepare('SELECT * FROM user_addresses WHERE id = ? AND user_id = ?')
-      .get(aid, uid);
+    const existing = await db.get(
+      'SELECT * FROM user_addresses WHERE id = ? AND user_id = ?',
+      aid,
+      uid
+    );
     if (!existing) return null;
 
-    db.exec('BEGIN');
-    try {
-      db.prepare('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?').run(uid);
-      db.prepare(
-        "UPDATE user_addresses SET is_default = 1, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
-      ).run(aid, uid);
-      db.prepare('UPDATE users SET address = ?, city = ? WHERE id = ?').run(
+    await db.transaction(async (tx) => {
+      await tx.run('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?', uid);
+      await tx.run(
+        "UPDATE user_addresses SET is_default = 1, updated_at = datetime('now') WHERE id = ? AND user_id = ?",
+        aid,
+        uid
+      );
+      await tx.run(
+        'UPDATE users SET address = ?, city = ? WHERE id = ?',
         existing.address_line1,
         existing.city,
         uid
       );
-      db.exec('COMMIT');
-      return this.listAddresses(uid);
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    });
+
+    return this.listAddresses(uid);
   },
 
-  deleteAddress(userId, addressId) {
+  async deleteAddress(userId, addressId) {
     const uid = Number(userId);
     const aid = Number(addressId);
-    const existing = db
-      .prepare('SELECT * FROM user_addresses WHERE id = ? AND user_id = ?')
-      .get(aid, uid);
+    const existing = await db.get(
+      'SELECT * FROM user_addresses WHERE id = ? AND user_id = ?',
+      aid,
+      uid
+    );
     if (!existing) return false;
 
-    db.exec('BEGIN');
-    try {
-      db.prepare('DELETE FROM user_addresses WHERE id = ? AND user_id = ?').run(aid, uid);
+    await db.transaction(async (tx) => {
+      await tx.run('DELETE FROM user_addresses WHERE id = ? AND user_id = ?', aid, uid);
       if (existing.is_default) {
-        const fallback = db
-          .prepare('SELECT * FROM user_addresses WHERE user_id = ? ORDER BY id DESC LIMIT 1')
-          .get(uid);
+        const fallback = await tx.get(
+          'SELECT * FROM user_addresses WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+          uid
+        );
         if (fallback) {
-          db.prepare('UPDATE user_addresses SET is_default = 1 WHERE id = ?').run(fallback.id);
-          db.prepare('UPDATE users SET address = ?, city = ? WHERE id = ?').run(
+          await tx.run('UPDATE user_addresses SET is_default = 1 WHERE id = ?', fallback.id);
+          await tx.run(
+            'UPDATE users SET address = ?, city = ? WHERE id = ?',
             fallback.address_line1,
             fallback.city,
             uid
           );
         }
       }
-      db.exec('COMMIT');
-      return true;
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    });
+
+    return true;
   },
 
   // ==================== BACKEND-SYNCHRONIZED WISHLIST ====================
-  getWishlist(userId) {
+  async getWishlist(userId) {
     const uid = Number(userId);
-    const rows = db
-      .prepare(`
+    const rows = await db.all(
+      `
         SELECT uw.product_id AS wl_product_id,
                uw.product_snapshot_json,
                uw.created_at AS wl_added_at,
@@ -323,8 +312,9 @@ export const UserModel = {
         LEFT JOIN products p ON p.id = uw.product_id
         WHERE uw.user_id = ?
         ORDER BY uw.created_at DESC, uw.rowid DESC
-      `)
-      .all(uid);
+      `,
+      uid
+    );
 
     const items = rows.map((r) => {
       let snap = {};
@@ -341,29 +331,29 @@ export const UserModel = {
         } catch {
           colors = ['#17191f'];
         }
-        const stock = Number(r.stock || 0);
-        const inStock = Boolean(r.in_stock) && stock > 0;
+        const isArchived = Boolean(r.archived);
+        const stock = isArchived ? 0 : Number(r.stock || 0);
+        const inStock = !isArchived && Boolean(r.in_stock) && stock > 0;
         return {
           id: Number(r.id),
           name: r.name,
           brand: r.brand,
           category: r.category,
-          badge: r.badge,
-          badgeColor: r.badge_color,
+          badge: isArchived ? 'Unavailable' : r.badge,
+          badgeColor: isArchived ? 'bg-rose-500/80 text-white' : r.badge_color,
           rating: Number(r.rating || 4.8),
           reviews: Number(r.reviews || 0),
           price: Number(r.price),
           originalPrice: Number(r.original_price ?? r.price),
           stock,
           inStock,
-          available: true,
+          available: !isArchived,
           image: r.image,
           colors,
           addedAt: r.wl_added_at,
         };
       }
 
-      // Product was removed from catalog — surface gracefully as unavailable
       return {
         id: Number(r.wl_product_id),
         name: snap.name || `Archived Item #${r.wl_product_id}`,
@@ -390,14 +380,14 @@ export const UserModel = {
     };
   },
 
-  addWishlistItem(userId, productId, clientSnapshot = {}) {
+  async addWishlistItem(userId, productId, clientSnapshot = {}) {
     const uid = Number(userId);
     const pid = Number(productId);
     if (!Number.isFinite(pid) || pid <= 0) {
       throw new Error('Valid productId is required');
     }
 
-    const dbProd = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
+    const dbProd = await db.get('SELECT * FROM products WHERE id = ?', pid);
     const snapshot = dbProd
       ? {
           name: dbProd.name,
@@ -416,25 +406,31 @@ export const UserModel = {
           image: clientSnapshot.image || '/images/hero-obsidian.jpg',
         };
 
-    db.prepare(`
-      INSERT INTO user_wishlists (user_id, product_id, product_snapshot_json, created_at)
-      VALUES (?, ?, ?, datetime('now'))
-      ON CONFLICT(user_id, product_id) DO UPDATE SET
-        product_snapshot_json = excluded.product_snapshot_json
-    `).run(uid, pid, JSON.stringify(snapshot));
+    await db.run(
+      `
+        INSERT INTO user_wishlists (user_id, product_id, product_snapshot_json, created_at)
+        VALUES (?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id, product_id) DO UPDATE SET
+          product_snapshot_json = excluded.product_snapshot_json
+      `,
+      uid,
+      pid,
+      JSON.stringify(snapshot)
+    );
 
     return this.getWishlist(uid);
   },
 
-  removeWishlistItem(userId, productId) {
-    db.prepare('DELETE FROM user_wishlists WHERE user_id = ? AND product_id = ?').run(
+  async removeWishlistItem(userId, productId) {
+    await db.run(
+      'DELETE FROM user_wishlists WHERE user_id = ? AND product_id = ?',
       Number(userId),
       Number(productId)
     );
     return this.getWishlist(Number(userId));
   },
 
-  syncWishlist(userId, productIds = [], mode = 'merge') {
+  async syncWishlist(userId, productIds = [], mode = 'merge') {
     const uid = Number(userId);
     const cleanIds = Array.from(
       new Set(
@@ -444,27 +440,22 @@ export const UserModel = {
       )
     );
 
-    db.exec('BEGIN');
-    try {
+    await db.transaction(async (tx) => {
       if (mode === 'replace') {
         if (cleanIds.length === 0) {
-          db.prepare('DELETE FROM user_wishlists WHERE user_id = ?').run(uid);
+          await tx.run('DELETE FROM user_wishlists WHERE user_id = ?', uid);
         } else {
           const placeholders = cleanIds.map(() => '?').join(',');
-          db.prepare(
-            `DELETE FROM user_wishlists WHERE user_id = ? AND product_id NOT IN (${placeholders})`
-          ).run(uid, ...cleanIds);
+          await tx.run(
+            `DELETE FROM user_wishlists WHERE user_id = ? AND product_id NOT IN (${placeholders})`,
+            uid,
+            ...cleanIds
+          );
         }
       }
 
-      const upsert = db.prepare(`
-        INSERT INTO user_wishlists (user_id, product_id, product_snapshot_json, created_at)
-        VALUES (?, ?, ?, datetime('now'))
-        ON CONFLICT(user_id, product_id) DO NOTHING
-      `);
-
       for (const pid of cleanIds) {
-        const dbProd = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
+        const dbProd = await tx.get('SELECT * FROM products WHERE id = ?', pid);
         const snap = dbProd
           ? {
               name: dbProd.name,
@@ -475,19 +466,25 @@ export const UserModel = {
               image: dbProd.image,
             }
           : { name: `Product #${pid}`, brand: 'AUREXA', image: '/images/hero-obsidian.jpg' };
-        upsert.run(uid, pid, JSON.stringify(snap));
-      }
 
-      db.exec('COMMIT');
-      return this.getWishlist(uid);
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+        await tx.run(
+          `
+            INSERT INTO user_wishlists (user_id, product_id, product_snapshot_json, created_at)
+            VALUES (?, ?, ?, datetime('now'))
+            ON CONFLICT(user_id, product_id) DO NOTHING
+          `,
+          uid,
+          pid,
+          JSON.stringify(snap)
+        );
+      }
+    });
+
+    return this.getWishlist(uid);
   },
 
-  changePassword(id, currentPassword, newPassword) {
-    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+  async changePassword(id, currentPassword, newPassword) {
+    const existing = await db.get('SELECT * FROM users WHERE id = ?', Number(id));
     if (!existing) {
       return { ok: false, status: 404, error: 'Account not found' };
     }
@@ -503,66 +500,63 @@ export const UserModel = {
     }
 
     const nextHash = bcrypt.hashSync(String(newPassword), BCRYPT_ROUNDS);
-    db.prepare(`
-      UPDATE users
-      SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1
-      WHERE id = ?
-    `).run(nextHash, Number(id));
+    await db.run(
+      `
+        UPDATE users
+        SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1
+        WHERE id = ?
+      `,
+      nextHash,
+      Number(id)
+    );
 
-    return { ok: true, user: this.findAuthRecordById(id) };
+    return { ok: true, user: await this.findAuthRecordById(id) };
   },
 
-  incrementTokenVersion(id) {
-    db.prepare(
-      'UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?'
-    ).run(Number(id));
+  async incrementTokenVersion(id) {
+    await db.run(
+      'UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?',
+      Number(id)
+    );
     return this.findAuthRecordById(id);
   },
 
-  /**
-   * Generates a 256-bit cryptographically secure single-use reset token,
-   * storing ONLY its SHA-256 hash in SQLite with a 15-minute expiration.
-   * The raw token is returned strictly to the internal server caller for out-of-band delivery
-   * and must NEVER be sent in an HTTP API response.
-   */
-  issuePasswordResetToken(userId) {
+  async issuePasswordResetToken(userId) {
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashResetToken(rawToken);
     const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
 
-    db.exec('BEGIN');
-    try {
-      // Invalidate any prior unused reset tokens for this account
-      db.prepare(
-        "UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL"
-      ).run(Number(userId));
+    await db.transaction(async (tx) => {
+      await tx.run(
+        "UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL",
+        Number(userId)
+      );
+      await tx.run(
+        `
+          INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, used_at)
+          VALUES (?, ?, ?, NULL)
+        `,
+        Number(userId),
+        tokenHash,
+        expiresAt
+      );
+    });
 
-      db.prepare(`
-        INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, used_at)
-        VALUES (?, ?, ?, NULL)
-      `).run(Number(userId), tokenHash, expiresAt);
-
-      db.exec('COMMIT');
-      return { rawToken, expiresAt };
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    return { rawToken, expiresAt };
   },
 
-  verifyPasswordResetToken(rawToken) {
+  async verifyPasswordResetToken(rawToken) {
     if (!rawToken || typeof rawToken !== 'string' || rawToken.trim().length < 32) {
       return { valid: false, error: 'Invalid or expired password reset link' };
     }
     const tokenHash = hashResetToken(rawToken.trim());
-    const row = db
-      .prepare(
-        `SELECT prt.*, u.active, u.email
-         FROM password_reset_tokens prt
-         JOIN users u ON u.id = prt.user_id
-         WHERE prt.token_hash = ?`
-      )
-      .get(tokenHash);
+    const row = await db.get(
+      `SELECT prt.*, u.active, u.email
+       FROM password_reset_tokens prt
+       JOIN users u ON u.id = prt.user_id
+       WHERE prt.token_hash = ?`,
+      tokenHash
+    );
 
     if (!row || row.used_at !== null) {
       return { valid: false, error: 'This password reset link is invalid or has already been used' };
@@ -577,8 +571,8 @@ export const UserModel = {
     return { valid: true, userId: row.user_id, expiresAt: row.expires_at };
   },
 
-  consumePasswordResetToken(rawToken, newPassword) {
-    const check = this.verifyPasswordResetToken(rawToken);
+  async consumePasswordResetToken(rawToken, newPassword) {
+    const check = await this.verifyPasswordResetToken(rawToken);
     if (!check.valid) {
       return { ok: false, error: check.error };
     }
@@ -586,34 +580,35 @@ export const UserModel = {
     const tokenHash = hashResetToken(rawToken.trim());
     const nextHash = bcrypt.hashSync(String(newPassword), BCRYPT_ROUNDS);
 
-    db.exec('BEGIN');
-    try {
-      const updateRes = db
-        .prepare(
-          "UPDATE password_reset_tokens SET used_at = datetime('now') WHERE token_hash = ? AND used_at IS NULL"
-        )
-        .run(tokenHash);
+    const consumed = await db.transaction(async (tx) => {
+      const updateRes = await tx.run(
+        "UPDATE password_reset_tokens SET used_at = datetime('now') WHERE token_hash = ? AND used_at IS NULL",
+        tokenHash
+      );
 
       if (!updateRes.changes) {
-        db.exec('ROLLBACK');
-        return { ok: false, error: 'This password reset link has already been used' };
+        return false;
       }
 
-      db.prepare(`
-        UPDATE users
-        SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1
-        WHERE id = ?
-      `).run(nextHash, Number(check.userId));
+      await tx.run(
+        `
+          UPDATE users
+          SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1
+          WHERE id = ?
+        `,
+        nextHash,
+        Number(check.userId)
+      );
+      return true;
+    });
 
-      db.exec('COMMIT');
-      return { ok: true };
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+    if (!consumed) {
+      return { ok: false, error: 'This password reset link has already been used' };
     }
+    return { ok: true };
   },
 
-  listAllWithStats({ search = '', status = 'all', role = 'all' } = {}) {
+  async listAllWithStats({ search = '', status = 'all', role = 'all' } = {}) {
     let where = 'WHERE 1=1';
     const params = [];
     if (role && role !== 'all') {
@@ -628,20 +623,21 @@ export const UserModel = {
     if (search && String(search).trim()) {
       const q = `%${String(search).trim().toLowerCase()}%`;
       where +=
-        ' AND (LOWER(u.name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(u.phone, \'\')) LIKE ?)';
+        " AND (LOWER(u.name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(COALESCE(u.phone, '')) LIKE ?)";
       params.push(q, q, q);
     }
 
-    const rows = db
-      .prepare(`
+    const rows = await db.all(
+      `
         SELECT u.*,
           (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id OR (o.user_id IS NULL AND LOWER(o.customer_email) = LOWER(u.email))) AS order_count,
           (SELECT COALESCE(SUM(o.total), 0) FROM orders o WHERE (o.user_id = u.id OR (o.user_id IS NULL AND LOWER(o.customer_email) = LOWER(u.email))) AND o.status != 'cancelled') AS total_spent
         FROM users u
         ${where}
         ORDER BY u.id DESC
-      `)
-      .all(...params);
+      `,
+      ...params
+    );
 
     return rows.map((r) => ({
       ...formatUser(r),
@@ -650,30 +646,34 @@ export const UserModel = {
     }));
   },
 
-  countOrdersForUser(id) {
-    const user = this.findById(id);
+  async countOrdersForUser(id) {
+    const user = await this.findById(id);
     if (!user) return 0;
-    const row = db
-      .prepare(
-        'SELECT COUNT(*) AS cnt FROM orders WHERE user_id = ? OR (user_id IS NULL AND LOWER(customer_email) = LOWER(?))'
-      )
-      .get(Number(id), String(user.email || ''));
+    const row = await db.get(
+      'SELECT COUNT(*) AS cnt FROM orders WHERE user_id = ? OR (user_id IS NULL AND LOWER(customer_email) = LOWER(?))',
+      Number(id),
+      String(user.email || '')
+    );
     return Number(row?.cnt || 0);
   },
 
-  updateByAdmin(id, { active, role }) {
-    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
+  async updateByAdmin(id, { active, role }) {
+    const existing = await db.get('SELECT * FROM users WHERE id = ?', Number(id));
     if (!existing) return null;
     const nextActive = active !== undefined ? (active ? 1 : 0) : existing.active;
     const nextRole = role || existing.role;
     const bumpVersion = nextActive === 0 || nextRole !== existing.role ? 1 : 0;
-    db.prepare(
-      'UPDATE users SET active = ?, role = ?, token_version = COALESCE(token_version, 0) + ? WHERE id = ?'
-    ).run(nextActive, nextRole, bumpVersion, Number(id));
+    await db.run(
+      'UPDATE users SET active = ?, role = ?, token_version = COALESCE(token_version, 0) + ? WHERE id = ?',
+      nextActive,
+      nextRole,
+      bumpVersion,
+      Number(id)
+    );
     return this.findById(id);
   },
 
-  deleteById(id) {
-    return db.prepare('DELETE FROM users WHERE id = ?').run(Number(id));
+  async deleteById(id) {
+    return db.run('DELETE FROM users WHERE id = ?', Number(id));
   },
 };

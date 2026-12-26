@@ -32,13 +32,14 @@ export function formatPromoRow(row) {
   };
 }
 
-export function evaluatePromoRow(row, rawSubtotal = 0, now = new Date()) {
+export function evaluatePromoRow(row, rawSubtotal = 0, now = new Date(), currencySymbol = '$') {
   if (!row || !row.active) {
     return { valid: false, status: 400, error: 'Coupon code is invalid or inactive' };
   }
 
   const formatted = formatPromoRow(row);
   const subtotal = Math.max(0, Number(rawSubtotal) || 0);
+  const sym = String(currencySymbol || '$');
 
   if (formatted.startsAt) {
     const startMs = new Date(formatted.startsAt).getTime();
@@ -79,7 +80,7 @@ export function evaluatePromoRow(row, rawSubtotal = 0, now = new Date()) {
     return {
       valid: false,
       status: 400,
-      error: `Minimum order of $${formatted.minOrder.toFixed(0)} required for coupon ${formatted.code}`,
+      error: `Minimum order of ${sym}${formatted.minOrder.toFixed(0)} required for coupon ${formatted.code}`,
     };
   }
 
