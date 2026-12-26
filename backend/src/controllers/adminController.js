@@ -24,8 +24,8 @@ const ALLOWED_SETTING_KEYS = new Set([
   'maintenance_mode',
 ]);
 
-function readSettingsMap() {
-  const rows = db.prepare('SELECT key, value FROM site_settings').all();
+async function readSettingsMap() {
+  const rows = await db.all('SELECT key, value FROM site_settings');
   const settings = {};
   for (const r of rows) settings[r.key] = r.value;
   return settings;
@@ -36,7 +36,7 @@ function resolveRangeStartIso(range = '30d') {
   if (range === '7d') return new Date(now - 7 * 86400000).toISOString().slice(0, 10);
   if (range === '30d') return new Date(now - 30 * 86400000).toISOString().slice(0, 10);
   if (range === '90d') return new Date(now - 90 * 86400000).toISOString().slice(0, 10);
-  return null; // 'all'
+  return null;
 }
 
 function validatePromoInput(body = {}, isUpdate = false) {
@@ -102,8 +102,7 @@ function validatePromoInput(body = {}, isUpdate = false) {
     cleanCode,
     discountType,
     discountValue: Math.round(rawVal * 100) / 100,
-    discountPercentInt:
-      discountType === 'percentage' ? Math.round(rawVal) : 0,
+    discountPercentInt: discountType === 'percentage' ? Math.round(rawVal) : 0,
     minOrder: Math.round(minOrder * 100) / 100,
     maxDiscount: maxDiscount !== null ? Math.round(maxDiscount * 100) / 100 : null,
     startsAt,
@@ -116,94 +115,90 @@ function validatePromoInput(body = {}, isUpdate = false) {
 
 export const adminController = {
   // ==================== 1. DASHBOARD OVERVIEW & REAL DB ANALYTICS ====================
-  getDashboardStats(req, res) {
+  async getDashboardStats(req, res) {
     const range = String(req.query?.range || '30d');
     const rangeStart = resolveRangeStartIso(range);
-    const settings = readSettingsMap();
+    const settings = await readSettingsMap();
     const lowStockThreshold = Math.max(1, Number(settings.low_stock_threshold) || 10);
 
-    const revenueRow = db
-      .prepare("SELECT COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled'")
-      .get();
-
-    const paidRevenueRow = db
-      .prepare(
-        "SELECT COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled' AND payment_status = 'paid'"
-      )
-      .get();
-
+    const revenueRow = await db.get(
+      "SELECT COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled'"
+    );
+    const paidRevenueRow = await db.get(
+      "SELECT COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled' AND payment_status = 'paid'"
+    );
     const rangeRevenueRow = rangeStart
-      ? db
-          .prepare(
-            "SELECT COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled' AND date(created_at) >= date(?)"
-          )
-          .get(rangeStart)
+      ? await db.get(
+          "SELECT COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled' AND date(created_at) >= date(?)",
+          rangeStart
+        )
       : revenueRow;
 
-    const totalOrders = db.prepare('SELECT COUNT(*) AS cnt FROM orders').get().cnt;
-    const pendingVerification = db
-      .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'pending_verification'")
-      .get().cnt;
-    const verifiedOrders = db
-      .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'verified'")
-      .get().cnt;
-    const inTransitOrders = db
-      .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status IN ('shipped', 'out_for_delivery')")
-      .get().cnt;
-    const pendingOrders = db
-      .prepare(
+    const totalOrders = (await db.get('SELECT COUNT(*) AS cnt FROM orders')).cnt;
+    const pendingVerification = (
+      await db.get("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'pending_verification'")
+    ).cnt;
+    const verifiedOrders = (
+      await db.get("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'verified'")
+    ).cnt;
+    const inTransitOrders = (
+      await db.get(
+        "SELECT COUNT(*) AS cnt FROM orders WHERE status IN ('shipped', 'out_for_delivery')"
+      )
+    ).cnt;
+    const pendingOrders = (
+      await db.get(
         "SELECT COUNT(*) AS cnt FROM orders WHERE status IN ('pending_verification', 'verified', 'shipped', 'out_for_delivery')"
       )
-      .get().cnt;
-    const deliveredOrders = db
-      .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'delivered'")
-      .get().cnt;
-    const cancelledOrders = db
-      .prepare("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'cancelled'")
-      .get().cnt;
+    ).cnt;
+    const deliveredOrders = (
+      await db.get("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'delivered'")
+    ).cnt;
+    const cancelledOrders = (
+      await db.get("SELECT COUNT(*) AS cnt FROM orders WHERE status = 'cancelled'")
+    ).cnt;
 
-    const totalProducts = db
-      .prepare('SELECT COUNT(*) AS cnt FROM products WHERE COALESCE(archived, 0) = 0')
-      .get().cnt;
-    const archivedProducts = db
-      .prepare('SELECT COUNT(*) AS cnt FROM products WHERE COALESCE(archived, 0) = 1')
-      .get().cnt;
-    const totalCategories = db
-      .prepare('SELECT COUNT(*) AS cnt FROM categories WHERE COALESCE(active, 1) = 1')
-      .get().cnt;
+    const totalProducts = (
+      await db.get('SELECT COUNT(*) AS cnt FROM products WHERE COALESCE(archived, 0) = 0')
+    ).cnt;
+    const archivedProducts = (
+      await db.get('SELECT COUNT(*) AS cnt FROM products WHERE COALESCE(archived, 0) = 1')
+    ).cnt;
+    const totalCategories = (
+      await db.get('SELECT COUNT(*) AS cnt FROM categories WHERE COALESCE(active, 1) = 1')
+    ).cnt;
 
-    const outOfStockRows = db
-      .prepare(
+    const outOfStockRows = (
+      await db.all(
         'SELECT * FROM products WHERE COALESCE(archived, 0) = 0 AND (stock <= 0 OR in_stock = 0) ORDER BY id ASC'
       )
-      .all()
-      .map(formatProduct);
+    ).map(formatProduct);
 
-    const lowStockOnlyRows = db
-      .prepare(
-        'SELECT * FROM products WHERE COALESCE(archived, 0) = 0 AND stock > 0 AND stock <= ? ORDER BY stock ASC'
+    const lowStockOnlyRows = (
+      await db.all(
+        'SELECT * FROM products WHERE COALESCE(archived, 0) = 0 AND stock > 0 AND stock <= ? ORDER BY stock ASC',
+        lowStockThreshold
       )
-      .all(lowStockThreshold)
-      .map(formatProduct);
+    ).map(formatProduct);
 
-    const alertProducts = db
-      .prepare(
-        'SELECT * FROM products WHERE COALESCE(archived, 0) = 0 AND stock <= ? ORDER BY stock ASC'
+    const alertProducts = (
+      await db.all(
+        'SELECT * FROM products WHERE COALESCE(archived, 0) = 0 AND stock <= ? ORDER BY stock ASC',
+        lowStockThreshold
       )
-      .all(lowStockThreshold)
-      .map(formatProduct);
+    ).map(formatProduct);
 
-    const totalCustomers = db
-      .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'customer'")
-      .get().cnt;
-    const openTickets = db
-      .prepare("SELECT COUNT(*) AS cnt FROM support_tickets WHERE status != 'resolved'")
-      .get().cnt;
+    const totalCustomers = (
+      await db.get("SELECT COUNT(*) AS cnt FROM users WHERE role = 'customer'")
+    ).cnt;
+    const openTickets = (
+      await db.get("SELECT COUNT(*) AS cnt FROM support_tickets WHERE status != 'resolved'")
+    ).cnt;
+    const totalReviews = (await db.get('SELECT COUNT(*) AS cnt FROM product_reviews')).cnt;
 
-    // Revenue & Order Trends time-series from real orders table
     const trendRows = rangeStart
-      ? db
-          .prepare(`
+      ? await db.all(
+          `
             SELECT
               date(created_at) AS day,
               COUNT(*) AS totalOrders,
@@ -214,25 +209,23 @@ export const adminController = {
             WHERE date(created_at) >= date(?)
             GROUP BY date(created_at)
             ORDER BY day ASC
-          `)
-          .all(rangeStart)
-      : db
-          .prepare(`
-            SELECT
-              date(created_at) AS day,
-              COUNT(*) AS totalOrders,
-              SUM(CASE WHEN status != 'cancelled' THEN 1 ELSE 0 END) AS validOrders,
-              SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS completedOrders,
-              ROUND(COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0), 2) AS revenue
-            FROM orders
-            GROUP BY date(created_at)
-            ORDER BY day ASC
-          `)
-          .all();
+          `,
+          rangeStart
+        )
+      : await db.all(`
+          SELECT
+            date(created_at) AS day,
+            COUNT(*) AS totalOrders,
+            SUM(CASE WHEN status != 'cancelled' THEN 1 ELSE 0 END) AS validOrders,
+            SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS completedOrders,
+            ROUND(COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0), 2) AS revenue
+          FROM orders
+          GROUP BY date(created_at)
+          ORDER BY day ASC
+        `);
 
-    // Best-selling products from real order_items
-    const bestSellers = db
-      .prepare(`
+    const bestSellers = (
+      await db.all(`
         SELECT
           oi.product_id AS productId,
           oi.product_name AS name,
@@ -249,16 +242,14 @@ export const adminController = {
         ORDER BY unitsSold DESC, revenue DESC
         LIMIT 6
       `)
-      .all()
-      .map((r) => ({
-        ...r,
-        unitsSold: Number(r.unitsSold || 0),
-        revenue: Number(r.revenue || 0),
-      }));
+    ).map((r) => ({
+      ...r,
+      unitsSold: Number(r.unitsSold || 0),
+      revenue: Number(r.revenue || 0),
+    }));
 
-    // Top product categories combining catalog counts and actual sales revenue
-    const topCategories = db
-      .prepare(`
+    const topCategories = (
+      await db.all(`
         SELECT
           c.name AS category,
           (SELECT COUNT(*) FROM products p WHERE LOWER(p.category) = LOWER(c.name) AND COALESCE(p.archived, 0) = 0) AS productCount,
@@ -281,20 +272,16 @@ export const adminController = {
         WHERE COALESCE(c.active, 1) = 1
         ORDER BY revenue DESC, productCount DESC
       `)
-      .all()
-      .map((r) => ({
-        category: r.category,
-        productCount: Number(r.productCount || 0),
-        totalStock: Number(r.totalStock || 0),
-        unitsSold: Number(r.unitsSold || 0),
-        revenue: Number(r.revenue || 0),
-      }));
+    ).map((r) => ({
+      category: r.category,
+      productCount: Number(r.productCount || 0),
+      totalStock: Number(r.totalStock || 0),
+      unitsSold: Number(r.unitsSold || 0),
+      revenue: Number(r.revenue || 0),
+    }));
 
-    // Recent orders (latest 6)
-    const recentOrders = OrderModel.findAll('all').slice(0, 6);
-
-    // Recent customer registrations (latest 6 customers, strictly safe fields)
-    const recentCustomers = UserModel.listAllWithStats({ role: 'customer' }).slice(0, 6);
+    const recentOrders = (await OrderModel.findAll('all')).slice(0, 6);
+    const recentCustomers = (await UserModel.listAllWithStats({ role: 'customer' })).slice(0, 6);
 
     return res.json({
       range,
@@ -327,6 +314,7 @@ export const adminController = {
       },
       support: {
         openTickets: Number(openTickets),
+        totalReviews: Number(totalReviews),
       },
       trends: trendRows.map((t) => ({
         day: t.day,
@@ -341,65 +329,57 @@ export const adminController = {
     });
   },
 
-  getReports(_req, res) {
-    const salesByCategory = db
-      .prepare(`
-        SELECT
-          COALESCE(p.category, 'Uncategorized') AS category,
-          SUM(oi.quantity) AS unitsSold,
-          ROUND(SUM(oi.unit_price * oi.quantity), 2) AS revenue
-        FROM order_items oi
-        JOIN orders o ON o.id = oi.order_id
-        LEFT JOIN products p ON p.id = oi.product_id
-        WHERE o.status != 'cancelled'
-        GROUP BY COALESCE(p.category, 'Uncategorized')
-        ORDER BY revenue DESC
-      `)
-      .all();
+  async getReports(_req, res) {
+    const salesByCategory = await db.all(`
+      SELECT
+        COALESCE(p.category, 'Uncategorized') AS category,
+        SUM(oi.quantity) AS unitsSold,
+        ROUND(SUM(oi.unit_price * oi.quantity), 2) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      LEFT JOIN products p ON p.id = oi.product_id
+      WHERE o.status != 'cancelled'
+      GROUP BY COALESCE(p.category, 'Uncategorized')
+      ORDER BY revenue DESC
+    `);
 
-    const topProducts = db
-      .prepare(`
-        SELECT
-          oi.product_name AS name,
-          oi.product_image AS image,
-          SUM(oi.quantity) AS unitsSold,
-          ROUND(SUM(oi.unit_price * oi.quantity), 2) AS revenue
-        FROM order_items oi
-        JOIN orders o ON o.id = oi.order_id
-        WHERE o.status != 'cancelled'
-        GROUP BY oi.product_name, oi.product_image
-        ORDER BY revenue DESC
-        LIMIT 6
-      `)
-      .all();
+    const topProducts = await db.all(`
+      SELECT
+        oi.product_name AS name,
+        oi.product_image AS image,
+        SUM(oi.quantity) AS unitsSold,
+        ROUND(SUM(oi.unit_price * oi.quantity), 2) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      WHERE o.status != 'cancelled'
+      GROUP BY oi.product_name, oi.product_image
+      ORDER BY revenue DESC
+      LIMIT 6
+    `);
 
-    const paymentBreakdown = db
-      .prepare(`
-        SELECT
-          method,
-          status,
-          COUNT(*) AS count,
-          ROUND(SUM(amount), 2) AS totalAmount
-        FROM payments
-        GROUP BY method, status
-        ORDER BY totalAmount DESC
-      `)
-      .all();
+    const paymentBreakdown = await db.all(`
+      SELECT
+        method,
+        status,
+        COUNT(*) AS count,
+        ROUND(SUM(amount), 2) AS totalAmount
+      FROM payments
+      GROUP BY method, status
+      ORDER BY totalAmount DESC
+    `);
 
-    const inventoryValuation = db
-      .prepare(`
-        SELECT
-          COUNT(*) AS totalSkus,
-          COALESCE(SUM(stock), 0) AS totalUnits,
-          ROUND(COALESCE(SUM(price * stock), 0), 2) AS retailValue
-        FROM products
-        WHERE COALESCE(archived, 0) = 0
-      `)
-      .get();
+    const inventoryValuation = await db.get(`
+      SELECT
+        COUNT(*) AS totalSkus,
+        COALESCE(SUM(stock), 0) AS totalUnits,
+        ROUND(COALESCE(SUM(price * stock), 0), 2) AS retailValue
+      FROM products
+      WHERE COALESCE(archived, 0) = 0
+    `);
 
-    const newsletterCount = db
-      .prepare('SELECT COUNT(*) AS cnt FROM newsletter_subscribers')
-      .get().cnt;
+    const newsletterCount = (
+      await db.get('SELECT COUNT(*) AS cnt FROM newsletter_subscribers')
+    ).cnt;
 
     return res.json({
       salesByCategory,
@@ -411,18 +391,18 @@ export const adminController = {
   },
 
   // ==================== 2. CUSTOMER ACCOUNTS MANAGEMENT ====================
-  getUsers(req, res) {
+  async getUsers(req, res) {
     const { search, status, role } = req.query || {};
-    return res.json(UserModel.listAllWithStats({ search, status, role }));
+    return res.json(await UserModel.listAllWithStats({ search, status, role }));
   },
 
-  getUserDetail(req, res) {
+  async getUserDetail(req, res) {
     const targetId = Number(req.params.id);
-    const user = UserModel.findById(targetId);
+    const user = await UserModel.findById(targetId);
     if (!user) return res.status(404).json({ error: 'Customer not found' });
 
-    const addresses = UserModel.listAddresses(targetId);
-    const orders = OrderModel.findByUser(user.id, user.email);
+    const addresses = await UserModel.listAddresses(targetId);
+    const orders = await OrderModel.findByUser(user.id, user.email);
     const totalSpent =
       Math.round(
         orders
@@ -441,9 +421,8 @@ export const adminController = {
     });
   },
 
-  updateUser(req, res) {
+  async updateUser(req, res) {
     const targetId = Number(req.params.id);
-    // Strictly prevent administrators from modifying their own status or role privileges
     if (targetId === Number(req.user.id)) {
       if (req.body?.active !== undefined || req.body?.role !== undefined) {
         return res.status(400).json({
@@ -457,7 +436,7 @@ export const adminController = {
       return res.status(400).json({ error: 'Invalid user role' });
     }
 
-    const updated = UserModel.updateByAdmin(targetId, {
+    const updated = await UserModel.updateByAdmin(targetId, {
       active: req.body?.active,
       role: req.body?.role,
     });
@@ -465,16 +444,16 @@ export const adminController = {
     return res.json(updated);
   },
 
-  deleteUser(req, res) {
+  async deleteUser(req, res) {
     const targetId = Number(req.params.id);
     if (targetId === Number(req.user.id)) {
       return res.status(400).json({ error: 'Cannot delete your own active admin account' });
     }
 
-    const target = UserModel.findById(targetId);
+    const target = await UserModel.findById(targetId);
     if (!target) return res.status(404).json({ error: 'User not found' });
 
-    const orderCount = UserModel.countOrdersForUser(targetId);
+    const orderCount = await UserModel.countOrdersForUser(targetId);
     if (orderCount > 0) {
       return res.status(409).json({
         error: `Cannot delete "${target.email}" because ${orderCount} order(s) are linked to this customer. Deactivate the account instead to preserve order history.`,
@@ -482,17 +461,17 @@ export const adminController = {
       });
     }
 
-    UserModel.deleteById(targetId);
+    await UserModel.deleteById(targetId);
     return res.json({ deleted: true, id: targetId });
   },
 
   // ==================== 3. INVENTORY & STOCK MOVEMENTS ====================
-  getInventory(req, res) {
-    const settings = readSettingsMap();
+  async getInventory(req, res) {
+    const settings = await readSettingsMap();
     const lowStockThreshold = Math.max(1, Number(settings.low_stock_threshold) || 10);
     const { productId, limit } = req.query || {};
 
-    const products = ProductModel.findAll({ includeArchived: true });
+    const products = await ProductModel.findAll({ includeArchived: true });
     const activeProducts = products.filter((p) => !p.archived);
     const lowStockCount = activeProducts.filter(
       (p) => p.stock > 0 && p.stock <= lowStockThreshold
@@ -500,7 +479,7 @@ export const adminController = {
     const outOfStockCount = activeProducts.filter((p) => p.stock <= 0).length;
     const totalUnits = activeProducts.reduce((sum, p) => sum + Number(p.stock || 0), 0);
 
-    const movements = ProductModel.listStockMovements({
+    const movements = await ProductModel.listStockMovements({
       productId: productId || null,
       limit: limit || 80,
     });
@@ -519,13 +498,13 @@ export const adminController = {
     });
   },
 
-  adjustInventory(req, res) {
+  async adjustInventory(req, res) {
     const { productId, mode = 'delta', quantity, reason, note = '' } = req.body || {};
     if (!productId) {
       return res.status(400).json({ error: 'productId is required' });
     }
     try {
-      const result = ProductModel.adjustInventory({
+      const result = await ProductModel.adjustInventory({
         productId,
         mode: mode === 'set' ? 'set' : 'delta',
         quantity,
@@ -535,7 +514,7 @@ export const adminController = {
       });
       return res.json({
         ...result,
-        movements: ProductModel.listStockMovements({ limit: 80 }),
+        movements: await ProductModel.listStockMovements({ limit: 80 }),
       });
     } catch (err) {
       return res
@@ -550,16 +529,16 @@ export const adminController = {
       return res.status(400).json({ error: 'No image file uploaded' });
     }
     return res.status(201).json({
-      imageUrl: `/uploads/${req.file.filename}`,
+      imageUrl: req.uploadedImageUrl || `/uploads/${req.file.filename}`,
     });
   },
 
   // ==================== 5. STORE SETTINGS ====================
-  getSettings(_req, res) {
-    return res.json(readSettingsMap());
+  async getSettings(_req, res) {
+    return res.json(await readSettingsMap());
   },
 
-  updateSettings(req, res) {
+  async updateSettings(req, res) {
     const body = req.body || {};
     const numericRules = [
       { key: 'free_shipping_threshold', min: 0, max: 100000, label: 'Free delivery threshold' },
@@ -591,30 +570,27 @@ export const adminController = {
       return res.status(400).json({ error: 'Support email must be a valid email address' });
     }
 
-    const upsert = db.prepare(
-      'INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-    );
-
-    db.exec('BEGIN');
     try {
-      for (const [k, v] of Object.entries(body)) {
-        if (!ALLOWED_SETTING_KEYS.has(k)) continue;
-        upsert.run(String(k), String(v ?? '').trim());
-      }
-      db.exec('COMMIT');
+      await db.transaction(async (tx) => {
+        for (const [k, v] of Object.entries(body)) {
+          if (!ALLOWED_SETTING_KEYS.has(k)) continue;
+          await tx.run(
+            'INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+            String(k),
+            String(v ?? '').trim()
+          );
+        }
+      });
     } catch (err) {
-      db.exec('ROLLBACK');
       return res.status(500).json({ error: err.message || 'Failed to update settings' });
     }
 
-    return res.json(readSettingsMap());
+    return res.json(await readSettingsMap());
   },
 
   // ==================== 6. COUPONS & PROMOTIONS ====================
-  getPublicPromos(_req, res) {
-    const rows = db
-      .prepare('SELECT * FROM promo_codes WHERE active = 1 ORDER BY id ASC')
-      .all();
+  async getPublicPromos(_req, res) {
+    const rows = await db.all('SELECT * FROM promo_codes WHERE active = 1 ORDER BY id ASC');
     const now = new Date();
     const eligible = rows
       .map(formatPromoRow)
@@ -630,19 +606,21 @@ export const adminController = {
     return res.json(eligible);
   },
 
-  validatePromo(req, res) {
+  async validatePromo(req, res) {
     const { code, subtotal = 0 } = req.body || {};
     if (!code) return res.status(400).json({ error: 'Promo code is required' });
 
-    const promo = db
-      .prepare('SELECT * FROM promo_codes WHERE UPPER(code) = ?')
-      .get(String(code).trim().toUpperCase());
+    const promo = await db.get(
+      'SELECT * FROM promo_codes WHERE UPPER(code) = ?',
+      String(code).trim().toUpperCase()
+    );
 
     if (!promo || !promo.active) {
       return res.status(404).json({ error: 'Invalid or inactive promo code' });
     }
 
-    const result = evaluatePromoRow(promo, subtotal);
+    const settings = await readSettingsMap();
+    const result = evaluatePromoRow(promo, subtotal, new Date(), settings.currency_symbol || '$');
     if (!result.valid) {
       return res.status(result.status || 400).json({ error: result.error });
     }
@@ -650,42 +628,42 @@ export const adminController = {
     return res.json(result.clientPayload);
   },
 
-  getAllPromos(_req, res) {
-    const rows = db.prepare('SELECT * FROM promo_codes ORDER BY id DESC').all();
+  async getAllPromos(_req, res) {
+    const rows = await db.all('SELECT * FROM promo_codes ORDER BY id DESC');
     return res.json(rows.map(formatPromoRow));
   },
 
-  createPromo(req, res) {
+  async createPromo(req, res) {
     const parsed = validatePromoInput(req.body || {}, false);
     if (parsed.error) {
       return res.status(400).json({ error: parsed.error });
     }
 
     try {
-      const result = db
-        .prepare(`
+      const result = await db.run(
+        `
           INSERT INTO promo_codes (
             code, discount_type, discount_value, discount_percent, min_order,
             max_discount, starts_at, expires_at, usage_limit, description, active
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          parsed.cleanCode,
-          parsed.discountType,
-          parsed.discountValue,
-          parsed.discountPercentInt,
-          parsed.minOrder,
-          parsed.maxDiscount,
-          parsed.startsAt,
-          parsed.expiresAt,
-          parsed.usageLimit,
-          parsed.description,
-          parsed.active ? 1 : 0
-        );
+        `,
+        parsed.cleanCode,
+        parsed.discountType,
+        parsed.discountValue,
+        parsed.discountPercentInt,
+        parsed.minOrder,
+        parsed.maxDiscount,
+        parsed.startsAt,
+        parsed.expiresAt,
+        parsed.usageLimit,
+        parsed.description,
+        parsed.active ? 1 : 0
+      );
 
-      const created = db
-        .prepare('SELECT * FROM promo_codes WHERE id = ?')
-        .get(Number(result.lastInsertRowid));
+      const created = await db.get(
+        'SELECT * FROM promo_codes WHERE id = ?',
+        Number(result.lastInsertRowid)
+      );
       return res.status(201).json(formatPromoRow(created));
     } catch {
       return res
@@ -694,9 +672,9 @@ export const adminController = {
     }
   },
 
-  updatePromo(req, res) {
+  async updatePromo(req, res) {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id);
+    const existing = await db.get('SELECT * FROM promo_codes WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Coupon not found' });
 
     const mergedBody = {
@@ -726,13 +704,14 @@ export const adminController = {
     }
 
     try {
-      db.prepare(`
-        UPDATE promo_codes SET
-          code = ?, discount_type = ?, discount_value = ?, discount_percent = ?,
-          min_order = ?, max_discount = ?, starts_at = ?, expires_at = ?,
-          usage_limit = ?, description = ?, active = ?
-        WHERE id = ?
-      `).run(
+      await db.run(
+        `
+          UPDATE promo_codes SET
+            code = ?, discount_type = ?, discount_value = ?, discount_percent = ?,
+            min_order = ?, max_discount = ?, starts_at = ?, expires_at = ?,
+            usage_limit = ?, description = ?, active = ?
+          WHERE id = ?
+        `,
         parsed.cleanCode,
         parsed.discountType,
         parsed.discountValue,
@@ -747,7 +726,7 @@ export const adminController = {
         id
       );
 
-      const updated = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id);
+      const updated = await db.get('SELECT * FROM promo_codes WHERE id = ?', id);
       return res.json(formatPromoRow(updated));
     } catch {
       return res
@@ -756,43 +735,64 @@ export const adminController = {
     }
   },
 
-  togglePromo(req, res) {
+  async togglePromo(req, res) {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id);
+    const existing = await db.get('SELECT * FROM promo_codes WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Promo code not found' });
 
     const nextActive =
       req.body?.active !== undefined ? (req.body.active ? 1 : 0) : existing.active ? 0 : 1;
-    db.prepare('UPDATE promo_codes SET active = ? WHERE id = ?').run(nextActive, id);
+    await db.run('UPDATE promo_codes SET active = ? WHERE id = ?', nextActive, id);
 
-    const updated = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id);
+    const updated = await db.get('SELECT * FROM promo_codes WHERE id = ?', id);
     return res.json(formatPromoRow(updated));
   },
 
-  deletePromo(req, res) {
+  async deletePromo(req, res) {
     const id = Number(req.params.id);
-    db.prepare('DELETE FROM promo_codes WHERE id = ?').run(id);
+    await db.run('DELETE FROM promo_codes WHERE id = ?', id);
     return res.json({ deleted: true, id });
   },
 
   // ==================== 7. SUPPORT TICKETS & NEWSLETTER ====================
-  submitSupportTicket(req, res) {
+  async submitSupportTicket(req, res) {
     const { name, email, message } = req.body || {};
-    if (!name || !email || !message) {
-      return res.status(400).json({ error: 'Name, email, and message are required' });
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanMessage = String(message || '').trim();
+
+    if (cleanName.length < 2 || !cleanEmail || cleanMessage.length < 5) {
+      return res
+        .status(400)
+        .json({ error: 'Name (2+ chars), valid email, and message (5+ chars) are required' });
     }
-    const ticketNumber = `TKT-${Math.floor(1000 + Math.random() * 9000)}`;
-    const result = db
-      .prepare(
-        'INSERT INTO support_tickets (ticket_number, name, email, message, status) VALUES (?, ?, ?, ?, ?)'
-      )
-      .run(
-        ticketNumber,
-        String(name).trim(),
-        String(email).trim().toLowerCase(),
-        String(message).trim(),
-        'open'
-      );
+    if (!EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 160) {
+      return res.status(400).json({ error: 'Please enter a valid email address' });
+    }
+    if (cleanName.length > 100 || cleanMessage.length > 2000) {
+      return res
+        .status(400)
+        .json({ error: 'Name (max 100 chars) or message (max 2000 chars) exceeds maximum length' });
+    }
+
+    let ticketNumber = '';
+    for (let i = 0; i < 8; i++) {
+      const candidate = `TKT-${Math.floor(1000 + Math.random() * 9000)}`;
+      if (!(await db.get('SELECT 1 FROM support_tickets WHERE ticket_number = ?', candidate))) {
+        ticketNumber = candidate;
+        break;
+      }
+    }
+    if (!ticketNumber) ticketNumber = `TKT-${Date.now().toString().slice(-6)}`;
+
+    const result = await db.run(
+      'INSERT INTO support_tickets (ticket_number, name, email, message, status) VALUES (?, ?, ?, ?, ?)',
+      ticketNumber,
+      cleanName,
+      cleanEmail,
+      cleanMessage,
+      'open'
+    );
 
     return res.status(201).json({
       id: Number(result.lastInsertRowid),
@@ -801,8 +801,8 @@ export const adminController = {
     });
   },
 
-  getTickets(_req, res) {
-    const rows = db.prepare('SELECT * FROM support_tickets ORDER BY id DESC').all();
+  async getTickets(_req, res) {
+    const rows = await db.all('SELECT * FROM support_tickets ORDER BY id DESC');
     return res.json(
       rows.map((r) => ({
         id: r.id,
@@ -818,24 +818,33 @@ export const adminController = {
     );
   },
 
-  replyTicket(req, res) {
+  async replyTicket(req, res) {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(id);
+    const existing = await db.get('SELECT * FROM support_tickets WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Ticket not found' });
 
+    const allowedTicketStatuses = ['open', 'in_progress', 'resolved'];
     const status = req.body?.status || existing.status;
+    if (!allowedTicketStatuses.includes(status)) {
+      return res.status(400).json({ error: 'Invalid ticket status' });
+    }
     const adminReply =
       req.body?.adminReply !== undefined
-        ? String(req.body.adminReply).trim()
+        ? String(req.body.adminReply).trim().slice(0, 2000)
         : existing.admin_reply;
 
-    db.prepare(`
-      UPDATE support_tickets
-      SET status = ?, admin_reply = ?, updated_at = datetime('now')
-      WHERE id = ?
-    `).run(status, adminReply, id);
+    await db.run(
+      `
+        UPDATE support_tickets
+        SET status = ?, admin_reply = ?, updated_at = datetime('now')
+        WHERE id = ?
+      `,
+      status,
+      adminReply,
+      id
+    );
 
-    const updated = db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(id);
+    const updated = await db.get('SELECT * FROM support_tickets WHERE id = ?', id);
     return res.json({
       id: updated.id,
       ticketNumber: updated.ticket_number,
@@ -849,13 +858,144 @@ export const adminController = {
     });
   },
 
-  subscribeNewsletter(req, res) {
+  async subscribeNewsletter(req, res) {
     const { email } = req.body || {};
-    if (!email || !String(email).includes('@')) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || cleanEmail.length > 160 || !EMAIL_REGEX.test(cleanEmail)) {
       return res.status(400).json({ error: 'Valid email address is required' });
     }
-    const cleanEmail = String(email).trim().toLowerCase();
-    db.prepare('INSERT OR IGNORE INTO newsletter_subscribers (email) VALUES (?)').run(cleanEmail);
+    await db.run('INSERT OR IGNORE INTO newsletter_subscribers (email) VALUES (?)', cleanEmail);
     return res.status(201).json({ subscribed: true, email: cleanEmail });
+  },
+
+  // ==================== 8. PRODUCT REVIEWS MODERATION ====================
+  async getAdminReviews(req, res) {
+    const { search = '', rating = 'all', productId = '' } = req.query || {};
+
+    const summaryRow = await db.get(`
+      SELECT
+        COUNT(*) AS totalReviews,
+        COALESCE(ROUND(AVG(rating), 2), 0) AS averageRating,
+        COALESCE(SUM(CASE WHEN rating = 5 THEN 1 ELSE 0 END), 0) AS fiveStarCount,
+        COALESCE(SUM(CASE WHEN rating <= 3 THEN 1 ELSE 0 END), 0) AS lowRatingCount,
+        COUNT(DISTINCT product_id) AS reviewedProductsCount
+      FROM product_reviews
+    `);
+
+    let sql = `
+      SELECT
+        pr.id,
+        pr.product_id,
+        pr.author_name,
+        pr.rating,
+        pr.comment,
+        pr.created_at,
+        p.name AS product_name,
+        p.sku AS product_sku,
+        p.image AS product_image,
+        p.category AS product_category
+      FROM product_reviews pr
+      LEFT JOIN products p ON p.id = pr.product_id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (productId && Number.isFinite(Number(productId)) && Number(productId) > 0) {
+      sql += ' AND pr.product_id = ?';
+      params.push(Number(productId));
+    }
+    if (rating && rating !== 'all') {
+      if (rating === 'low') {
+        sql += ' AND pr.rating <= 3';
+      } else if (Number.isFinite(Number(rating))) {
+        sql += ' AND pr.rating = ?';
+        params.push(Number(rating));
+      }
+    }
+    if (search && String(search).trim()) {
+      const q = `%${String(search).trim().toLowerCase()}%`;
+      sql +=
+        " AND (LOWER(pr.author_name) LIKE ? OR LOWER(pr.comment) LIKE ? OR LOWER(COALESCE(p.name, '')) LIKE ? OR LOWER(COALESCE(p.sku, '')) LIKE ?)";
+      params.push(q, q, q, q);
+    }
+
+    sql += ' ORDER BY pr.id DESC';
+    const rows = await db.all(sql, ...params);
+
+    return res.json({
+      summary: {
+        totalReviews: Number(summaryRow?.totalReviews || 0),
+        averageRating: Number(summaryRow?.averageRating || 0),
+        fiveStarCount: Number(summaryRow?.fiveStarCount || 0),
+        lowRatingCount: Number(summaryRow?.lowRatingCount || 0),
+        reviewedProductsCount: Number(summaryRow?.reviewedProductsCount || 0),
+      },
+      reviews: rows.map((r) => ({
+        id: r.id,
+        productId: r.product_id,
+        productName: r.product_name || `Product #${r.product_id}`,
+        productSku: r.product_sku || `AUX-SKU-${String(r.product_id).padStart(4, '0')}`,
+        productImage: r.product_image || '/images/hero-obsidian.jpg',
+        productCategory: r.product_category || 'Catalog',
+        authorName: r.author_name,
+        rating: Number(r.rating),
+        comment: r.comment,
+        createdAt: r.created_at,
+      })),
+    });
+  },
+
+  async deleteAdminReview(req, res) {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid review ID' });
+    }
+
+    const existing = await db.get('SELECT * FROM product_reviews WHERE id = ?', id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Review not found' });
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.run('DELETE FROM product_reviews WHERE id = ?', id);
+
+      const prodRow = await tx.get(
+        'SELECT id, reviews, rating FROM products WHERE id = ?',
+        Number(existing.product_id)
+      );
+
+      if (prodRow) {
+        const rem = await tx.get(
+          'SELECT COUNT(*) AS cnt, AVG(rating) AS avgRating FROM product_reviews WHERE product_id = ?',
+          Number(existing.product_id)
+        );
+        const remCnt = Number(rem?.cnt || 0);
+        const prevReviews = Math.max(0, Number(prodRow.reviews || 0));
+        const nextReviews = Math.max(remCnt, Math.max(0, prevReviews - 1));
+
+        let nextRating = 4.8;
+        if (remCnt > 0 && prevReviews <= remCnt + 1) {
+          nextRating = Math.round(Number(rem.avgRating) * 10) / 10;
+        } else if (nextReviews > 0 && prevReviews > 1) {
+          const rawAvg =
+            (Number(prodRow.rating || 4.8) * prevReviews - Number(existing.rating || 5)) /
+            nextReviews;
+          nextRating = Math.min(5, Math.max(1, Math.round(rawAvg * 10) / 10));
+        }
+
+        await tx.run(
+          "UPDATE products SET reviews = ?, rating = ?, updated_at = datetime('now') WHERE id = ?",
+          nextReviews,
+          nextRating,
+          Number(existing.product_id)
+        );
+      }
+    });
+
+    return res.json({
+      deleted: true,
+      id,
+      productId: Number(existing.product_id),
+    });
   },
 };
