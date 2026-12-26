@@ -1,8 +1,8 @@
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
-import { StoreProvider } from './context/StoreContext';
-import AppRoutes from './routes/AppRoutes';
-import ToastContainer from './components/ToastContainer';
+import { StoreProvider } from './shared/contexts/StoreContext';
+import AppRoutes from './AppRoutes';
+import ToastContainer from './shared/components/ToastContainer';
 
 export default function App() {
   return (
