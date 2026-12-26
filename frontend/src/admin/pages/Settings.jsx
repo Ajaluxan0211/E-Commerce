@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Store,
   DollarSign,
@@ -7,9 +8,15 @@ import {
   Save,
   AlertCircle,
   CheckCircle2,
+  Lock,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Check,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
-import { adminFetchSettings, adminUpdateSettings } from '../../services/api';
+import { useStore } from '../../shared/contexts/StoreContext';
+import { adminFetchSettings, adminUpdateSettings } from '../../shared/api/api';
+import { evaluatePasswordStrength } from '../../shared/utils/passwordStrength';
 
 const CURRENCIES = [
   { code: 'USD', symbol: '$', label: 'USD ($) — US Dollar' },
@@ -21,7 +28,8 @@ const CURRENCIES = [
 ];
 
 export default function Settings() {
-  const { siteSettings, refreshSettings, notify } = useStore();
+  const location = useLocation();
+  const { user, siteSettings, refreshSettings, changePassword, notify } = useStore();
 
   const [form, setForm] = useState({
     store_name: 'AUREXA',
@@ -41,6 +49,67 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  // Administrator Password Change State (reuses authenticated /api/auth/change-password)
+  const [pwForm, setPwForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwFeedback, setPwFeedback] = useState(null);
+
+  const pwStrength = evaluatePasswordStrength(pwForm.newPassword);
+  const pwMatch =
+    pwForm.confirmPassword.length > 0 && pwForm.newPassword === pwForm.confirmPassword;
+
+  useEffect(() => {
+    if (!loading && location.hash === '#security') {
+      const el = document.getElementById('security');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [loading, location.hash]);
+
+  const handleAdminPasswordSubmit = async (e) => {
+    e.preventDefault();
+    setPwFeedback(null);
+
+    if (!pwForm.currentPassword) {
+      setPwFeedback({ type: 'error', text: 'Enter your current administrator password.' });
+      return;
+    }
+    if (!pwStrength.isValidMinimum) {
+      setPwFeedback({
+        type: 'error',
+        text: 'New password must be at least 8 characters and include both letters and numbers.',
+      });
+      return;
+    }
+    if (pwForm.newPassword !== pwForm.confirmPassword) {
+      setPwFeedback({ type: 'error', text: 'New password and confirmation do not match.' });
+      return;
+    }
+
+    setPwSaving(true);
+    try {
+      const res = await changePassword(pwForm);
+      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      const msg =
+        res?.message ||
+        'Administrator password updated! All previous sessions on other browsers have been revoked.';
+      setPwFeedback({ type: 'success', text: msg });
+      notify('Administrator password updated');
+    } catch (err) {
+      const msg = err.message || 'Could not update administrator password.';
+      setPwFeedback({ type: 'error', text: msg });
+      notify(msg, 'info');
+    } finally {
+      setPwSaving(false);
+    }
+  };
 
   useEffect(() => {
     adminFetchSettings()
@@ -349,6 +418,162 @@ export default function Settings() {
           >
             <Save className="w-4 h-4" />
             {saving ? 'Saving Settings...' : 'Save All Store Settings'}
+          </button>
+        </div>
+      </form>
+
+      {/* 5. Administrator Account Security — Change Password */}
+      <form
+        id="security"
+        onSubmit={handleAdminPasswordSubmit}
+        noValidate
+        className="glass-card rounded-2xl p-6 border border-white/10 space-y-5 scroll-mt-24"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#b4f02e]" /> Administrator Password & Session
+            Security
+          </h2>
+          {user?.email && (
+            <span className="text-xs font-mono text-sky-300 bg-sky-500/10 border border-sky-400/25 px-3 py-1 rounded-full">
+              {user.email}
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-slate-400">
+          Update your administrator password using bcrypt hashing. Changing your password
+          automatically increments your account security version and revokes older tokens across
+          all other devices.
+        </p>
+
+        {pwFeedback && (
+          <div
+            className={`p-4 rounded-2xl border text-xs flex items-center gap-2.5 ${
+              pwFeedback.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+                : 'bg-rose-500/10 border-rose-400/35 text-rose-200'
+            }`}
+          >
+            {pwFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#b4f02e] shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{pwFeedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Current Password *
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type={showCurrentPw ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                placeholder="Current password"
+                value={pwForm.currentPassword}
+                onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+                className="w-full bg-[#0b1426] border border-white/10 rounded-xl pl-10 pr-10 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPw((p) => !p)}
+                aria-label={showCurrentPw ? 'Hide current password' : 'Show current password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showCurrentPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-300">
+              New Password *
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type={showNewPw ? 'text' : 'password'}
+                required
+                autoComplete="new-password"
+                placeholder="8+ chars, letters & numbers"
+                value={pwForm.newPassword}
+                onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+                className="w-full bg-[#0b1426] border border-white/10 rounded-xl pl-10 pr-10 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPw((p) => !p)}
+                aria-label={showNewPw ? 'Hide new password' : 'Show new password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+
+            <div className="space-y-1 pt-0.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Strength</span>
+                <span className={`font-bold ${pwStrength.textClass}`}>{pwStrength.label}</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {[1, 2, 3, 4].map((bar) => (
+                  <div
+                    key={bar}
+                    className={`h-1 rounded-full ${
+                      pwStrength.score >= bar ? pwStrength.colorClass : 'bg-white/10'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Confirm New Password *
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type={showConfirmPw ? 'text' : 'password'}
+                required
+                autoComplete="new-password"
+                placeholder="Re-enter new password"
+                value={pwForm.confirmPassword}
+                onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
+                className="w-full bg-[#0b1426] border border-white/10 rounded-xl pl-10 pr-10 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPw((p) => !p)}
+                aria-label={showConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showConfirmPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            {pwMatch && (
+              <p className="text-[11px] text-emerald-300 mt-1 inline-flex items-center gap-1">
+                <Check className="w-3.5 h-3.5" /> Passwords match
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={pwSaving}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
+          >
+            <Lock className="w-4 h-4" />
+            {pwSaving ? 'Updating Password...' : 'Update Administrator Password'}
           </button>
         </div>
       </form>

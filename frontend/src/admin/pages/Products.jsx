@@ -13,8 +13,8 @@ import {
   ChevronRight,
   AlertCircle,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
-import { BRANDS } from '../../data/products';
+import { useStore } from '../../shared/contexts/StoreContext';
+import { BRANDS } from '../../shared/utils/catalogData';
 import ConfirmDialog from '../components/ConfirmDialog';
 import {
   adminFetchProducts,
@@ -23,7 +23,7 @@ import {
   adminDeleteProduct,
   adminUploadImage,
   resolveAssetUrl,
-} from '../../services/api';
+} from '../../shared/api/api';
 
 const PRESET_IMAGES = [
   { label: 'Obsidian Headphones', url: '/images/hero-obsidian.jpg' },
@@ -64,8 +64,9 @@ const EMPTY_FORM = {
 const PAGE_SIZE = 8;
 
 export default function Products() {
-  const { categories, siteSettings, refreshProducts, notify } = useStore();
+  const { categories, siteSettings, lowStockThreshold, refreshProducts, notify } = useStore();
   const currency = siteSettings?.currency_symbol || '$';
+  const lowThresh = lowStockThreshold || 10;
 
   const [adminProducts, setAdminProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -123,7 +124,7 @@ export default function Products() {
 
       let matchStatus = true;
       if (statusFilter === 'active') matchStatus = !p.archived && p.stock > 0;
-      else if (statusFilter === 'low_stock') matchStatus = !p.archived && p.stock > 0 && p.stock <= 10;
+      else if (statusFilter === 'low_stock') matchStatus = !p.archived && p.stock > 0 && p.stock <= lowThresh;
       else if (statusFilter === 'out_of_stock') matchStatus = !p.archived && p.stock <= 0;
       else if (statusFilter === 'archived') matchStatus = Boolean(p.archived);
 
@@ -138,7 +139,7 @@ export default function Products() {
     else sorted.sort((a, b) => b.id - a.id);
 
     return sorted;
-  }, [adminProducts, search, catFilter, statusFilter, sortBy]);
+  }, [adminProducts, search, catFilter, statusFilter, sortBy, lowThresh]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / PAGE_SIZE));
   const safePage = Math.min(totalPages, page);
@@ -390,7 +391,7 @@ export default function Products() {
         >
           <option value="all">All Statuses</option>
           <option value="active">Active & In Stock</option>
-          <option value="low_stock">Low Stock (≤ 10)</option>
+          <option value="low_stock">Low Stock (≤ {lowThresh})</option>
           <option value="out_of_stock">Out of Stock</option>
           <option value="archived">Archived</option>
         </select>
@@ -512,7 +513,7 @@ export default function Products() {
                               ? 'bg-slate-500/15 text-slate-300 border-white/10'
                               : prod.stock <= 0
                                 ? 'bg-rose-500/15 text-rose-300 border-rose-400/30'
-                                : prod.stock <= 10
+                                : prod.stock <= lowThresh
                                   ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
                                   : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
                           }`}

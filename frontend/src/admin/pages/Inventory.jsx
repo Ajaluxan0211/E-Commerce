@@ -10,12 +10,12 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore } from '../../shared/contexts/StoreContext';
 import {
   adminFetchInventory,
   adminAdjustInventory,
   resolveAssetUrl,
-} from '../../services/api';
+} from '../../shared/api/api';
 
 const ADJUSTMENT_REASONS = [
   { value: 'restock', label: 'Supplier Restock / Inbound Shipment' },

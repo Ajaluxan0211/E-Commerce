@@ -11,7 +11,7 @@ import {
   EyeOff,
   AlertCircle,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore } from '../../shared/contexts/StoreContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import {
   adminFetchCategories,
@@ -20,7 +20,7 @@ import {
   adminDeleteCategory,
   adminUploadImage,
   resolveAssetUrl,
-} from '../../services/api';
+} from '../../shared/api/api';
 
 export default function Categories() {
   const { refreshProducts, notify } = useStore();

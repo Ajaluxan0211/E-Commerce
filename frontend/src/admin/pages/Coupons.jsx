@@ -9,7 +9,7 @@ import {
   AlertCircle,
   Calendar,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore } from '../../shared/contexts/StoreContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import {
   adminFetchPromos,
@@ -17,7 +17,7 @@ import {
   adminUpdatePromo,
   adminTogglePromo,
   adminDeletePromo,
-} from '../../services/api';
+} from '../../shared/api/api';
 
 const EMPTY_PROMO = {
   code: '',

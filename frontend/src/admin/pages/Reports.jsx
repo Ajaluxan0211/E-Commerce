@@ -8,7 +8,8 @@ import {
   Sparkles,
   Package,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore } from '../../shared/contexts/StoreContext';
+import { formatPromoBadge } from '../../shared/utils/productHelpers';
 import {
   adminFetchReports,
   adminFetchPromos,
@@ -17,10 +18,11 @@ import {
   adminDeletePromo,
   adminUpdateSettings,
   resolveAssetUrl,
-} from '../../services/api';
+} from '../../shared/api/api';
 
 export default function Reports() {
-  const { siteSettings, refreshProducts, refreshSettings, notify } = useStore();
+  const { siteSettings, currencySymbol, refreshProducts, refreshSettings, notify } = useStore();
+  const currency = currencySymbol || siteSettings?.currency_symbol || '$';
   const [reports, setReports] = useState(null);
   const [promos, setPromos] = useState([]);
   const [promoForm, setPromoForm] = useState({ code: '', discountPercent: '15', minOrder: '0' });
@@ -295,10 +297,10 @@ export default function Reports() {
                 <div>
                   <span className="font-mono font-bold text-sm text-[#b4f02e]">{p.code}</span>
                   <span className="text-xs font-bold text-white ml-2">
-                    {p.discountPercent}% OFF
+                    {formatPromoBadge(p, currency)}
                   </span>
                   {p.minOrder > 0 && (
-                    <span className="text-xs text-slate-400 ml-2">(Min ${p.minOrder})</span>
+                    <span className="text-xs text-slate-400 ml-2">(Min {currency}{p.minOrder})</span>
                   )}
                   <span className="text-xs text-slate-500 ml-2">• {p.usageCount} uses</span>
                 </div>
@@ -338,7 +340,7 @@ export default function Reports() {
           <form onSubmit={handleSaveShipping} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-400 mb-1.5">
-                Free Express Shipping Threshold ($ USD)
+                Free Standard Shipping Threshold ({currency})
               </label>
               <input
                 type="number"

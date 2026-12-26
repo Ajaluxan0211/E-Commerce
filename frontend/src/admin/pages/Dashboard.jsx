@@ -15,8 +15,8 @@ import {
   FolderTree,
 } from 'lucide-react';
 import StatsCard from '../components/StatsCard';
-import { useStore } from '../../context/StoreContext';
-import { adminFetchStats, resolveAssetUrl } from '../../services/api';
+import { useStore } from '../../shared/contexts/StoreContext';
+import { adminFetchStats, resolveAssetUrl } from '../../shared/api/api';
 
 const DATE_RANGES = [
   { id: '7d', label: 'Last 7 Days' },

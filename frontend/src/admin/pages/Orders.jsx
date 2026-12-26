@@ -14,14 +14,14 @@ import {
   ChevronRight,
   RotateCcw,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore } from '../../shared/contexts/StoreContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import {
   adminFetchOrders,
   adminUpdateOrderStatus,
   resolveAssetUrl,
-} from '../../services/api';
-import { getColorName } from '../../utils/productHelpers';
+} from '../../shared/api/api';
+import { getColorName } from '../../shared/utils/productHelpers';
 
 const ORDER_STATUS_META = {
   pending_verification: {

@@ -14,7 +14,7 @@ import {
   MapPin,
   Lock,
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore } from '../../shared/contexts/StoreContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import {
   adminFetchUsers,
@@ -24,7 +24,7 @@ import {
   adminFetchTickets,
   adminReplyTicket,
   resolveAssetUrl,
-} from '../../services/api';
+} from '../../shared/api/api';
 
 export default function Customers() {
   const { user: currentUser, siteSettings, notify } = useStore();

@@ -1,32 +1,62 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ShieldCheck, Lock, Mail, ArrowRight, ArrowLeft } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import {
+  ShieldCheck,
+  Lock,
+  Mail,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  ArrowLeft,
+  AlertCircle,
+  Terminal,
+} from 'lucide-react';
+import { useStore } from '../../shared/contexts/StoreContext';
+
+function resolveSafeAdminRedirect(from) {
+  if (
+    typeof from === 'string' &&
+    from.startsWith('/admin') &&
+    !from.startsWith('//') &&
+    from !== '/admin/login'
+  ) {
+    return from;
+  }
+  return '/admin';
+}
 
 export default function AdminLogin() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { isAdmin, adminLogin, notify } = useStore();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const targetRoute = resolveSafeAdminRedirect(location.state?.from);
 
   useEffect(() => {
     if (isAdmin) {
-      navigate('/admin/dashboard', { replace: true });
+      navigate(targetRoute, { replace: true });
     }
-  }, [isAdmin, navigate]);
+  }, [isAdmin, navigate, targetRoute]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMsg('');
     setLoading(true);
     try {
-      await adminLogin({ email, password });
+      await adminLogin({ email: email.trim(), password });
       notify('Authenticated — Welcome to Aurexa Admin Dashboard');
-      navigate('/admin/dashboard', { replace: true });
+      navigate(targetRoute, { replace: true });
     } catch (err) {
-      notify(err.message || 'Invalid administrator credentials', 'info');
+      const msg = err.message || 'Invalid administrator credentials';
+      setErrorMsg(msg);
+      notify(msg, 'info');
     } finally {
       setLoading(false);
     }
@@ -54,51 +84,65 @@ export default function AdminLogin() {
         <div className="space-y-1">
           <h1 className="font-display text-2xl font-bold text-white">AUREXA Admin Portal</h1>
           <p className="text-xs sm:text-sm text-slate-400">
-            Sign in with administrator credentials to access dashboard analytics, inventory, and
-            order verification.
+            Sign in with your verified owner or administrator credentials to manage store
+            operations, inventory, and orders.
           </p>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-[#b4f02e]/10 border border-[#b4f02e]/30 flex items-center justify-between gap-3 text-xs">
-          <div>
-            <p className="font-bold text-[#b4f02e]">Seeded Admin Credentials</p>
-            <p className="font-mono text-slate-300 mt-0.5">admin@aurexa.com • Admin@123</p>
+        {errorMsg && (
+          <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-400/35 text-xs text-rose-200 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setEmail('admin@aurexa.com');
-              setPassword('Admin@123');
-            }}
-            className="px-3 py-1.5 rounded-xl bg-[#b4f02e] text-[#04101d] font-bold shrink-0 cursor-pointer"
-          >
-            Auto-Fill
-          </button>
-        </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="relative">
-            <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="email"
-              required
-              placeholder="Admin Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-[#0c1629] border border-white/10 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#b4f02e]"
-            />
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-300">
+              Administrator Email
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="owner@yourdomain.com"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorMsg) setErrorMsg('');
+                }}
+                className="w-full bg-[#0c1629] border border-white/10 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#b4f02e]"
+              />
+            </div>
           </div>
 
-          <div className="relative">
-            <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="password"
-              required
-              placeholder="Admin Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-[#0c1629] border border-white/10 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#b4f02e]"
-            />
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-300">Password</label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                placeholder="Enter administrator password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorMsg) setErrorMsg('');
+                }}
+                className="w-full bg-[#0c1629] border border-white/10 rounded-xl pl-10 pr-11 py-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#b4f02e]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <button
@@ -110,6 +154,15 @@ export default function AdminLogin() {
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
+
+        <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5 text-[11px] text-slate-400 leading-relaxed">
+          <Terminal className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+          <span>
+            Setting up your store owner account? Run{' '}
+            <code className="font-mono text-sky-300">npm run setup:admin</code> inside the{' '}
+            <code className="font-mono text-slate-200">backend/</code> directory on the server.
+          </span>
+        </div>
       </motion.div>
     </div>
   );
