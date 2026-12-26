@@ -140,13 +140,27 @@ const db = {
   },
 };
 
-export async function initializeDatabase() {
+export async function initializeDatabase({ forceFull = false } = {}) {
   if (!isTursoRemote) {
     await client.execute('PRAGMA journal_mode = WAL;');
     await client.execute('PRAGMA synchronous = NORMAL;');
     await client.execute('PRAGMA busy_timeout = 5000;');
   }
   await client.execute('PRAGMA foreign_keys = ON;');
+
+  // Fast-path for already-migrated remote Turso databases on serverless cold starts
+  if (!forceFull && (isTursoRemote || process.env.VERCEL === '1')) {
+    try {
+      const marker = await db.get(
+        "SELECT value FROM site_settings WHERE key = 'catalog_v2_seeded'"
+      );
+      if (marker?.value === '1') {
+        return;
+      }
+    } catch {
+      // Table does not exist yet — fall through to full idempotent initialization
+    }
+  }
 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -828,6 +842,18 @@ export async function initializeDatabase() {
   for (const [k, v] of defaultSettings) {
     await db.run('INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)', k, v);
   }
+}
+
+let initPromise = null;
+export function ensureDatabaseInitialized() {
+  if (!initPromise) {
+    initPromise = initializeDatabase().catch((err) => {
+      // Reset cached promise on failure so the next request can retry cleanly
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
 }
 
 let dbClosed = false;

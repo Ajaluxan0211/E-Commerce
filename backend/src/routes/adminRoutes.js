@@ -7,9 +7,10 @@ import {
   verifyUploadedImageMagic,
 } from '../utils/imageUpload.js';
 
+// 4 MB cap leaves safe multipart headroom beneath Vercel Functions' 4.5 MB request body limit
 const upload = createSafeImageUpload({
   prefix: 'product',
-  maxFileSizeBytes: 5 * 1024 * 1024,
+  maxFileSizeBytes: 4 * 1024 * 1024,
 });
 
 const router = Router();

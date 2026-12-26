@@ -79,25 +79,39 @@ export function signToken(user, options = {}) {
   );
 }
 
-export function setSessionCookie(res, token, rememberMe = true) {
+function resolveCookieOptions(rememberMe = true) {
   const isProd = process.env.NODE_ENV === 'production';
-  res.cookie(SESSION_COOKIE_NAME, token, {
+  const configuredSameSite = String(process.env.COOKIE_SAME_SITE || '')
+    .trim()
+    .toLowerCase();
+  let sameSite = 'lax';
+  if (
+    configuredSameSite === 'none' ||
+    configuredSameSite === 'lax' ||
+    configuredSameSite === 'strict'
+  ) {
+    sameSite = configuredSameSite;
+  } else if (process.env.VERCEL === '1' && process.env.FRONTEND_ORIGIN) {
+    // Separate *.vercel.app frontend/backend projects are cross-site (PSL) and require SameSite=None; Secure
+    sameSite = 'none';
+  }
+  const secure = isProd || sameSite === 'none';
+  return {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
+    sameSite,
+    secure,
     path: '/',
     ...(rememberMe ? { maxAge: 7 * 24 * 60 * 60 * 1000 } : {}),
-  });
+  };
+}
+
+export function setSessionCookie(res, token, rememberMe = true) {
+  res.cookie(SESSION_COOKIE_NAME, token, resolveCookieOptions(rememberMe));
 }
 
 export function clearSessionCookie(res) {
-  const isProd = process.env.NODE_ENV === 'production';
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
-    path: '/',
-  });
+  const { maxAge: _omitted, ...clearOpts } = resolveCookieOptions(false);
+  res.clearCookie(SESSION_COOKIE_NAME, clearOpts);
 }
 
 // ==================== DB-VERIFIED SESSION VALIDATION ====================
