@@ -1,40 +1,15 @@
 import { Router } from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import multer from 'multer';
 import { adminController } from '../controllers/adminController.js';
 import { productController } from '../controllers/productController.js';
 import { requireAdmin } from '../middleware/authMiddleware.js';
+import {
+  createSafeImageUpload,
+  verifyUploadedImageMagic,
+} from '../utils/imageUpload.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const uploadsDir = path.resolve(__dirname, '../../uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']);
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
-  filename: (_req, file, cb) => {
-    const ext = (path.extname(file.originalname || '.png') || '.png').toLowerCase();
-    cb(null, `product-${Date.now()}-${Math.round(Math.random() * 1e4)}${ext}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (!ALLOWED_MIMES.has(file.mimetype)) {
-      const err = new Error('Only image files (JPG, PNG, WEBP, GIF, SVG) are allowed');
-      err.status = 400;
-      return cb(err);
-    }
-    return cb(null, true);
-  },
+const upload = createSafeImageUpload({
+  prefix: 'product',
+  maxFileSizeBytes: 5 * 1024 * 1024,
 });
 
 const router = Router();
@@ -66,7 +41,7 @@ router.delete('/categories/:id', productController.deleteCategory);
 // Admin Settings & Image Upload
 router.get('/settings', adminController.getSettings);
 router.put('/settings', adminController.updateSettings);
-router.post('/upload', upload.single('image'), adminController.uploadImage);
+router.post('/upload', upload.single('image'), verifyUploadedImageMagic, adminController.uploadImage);
 
 // Admin Coupons & Promotions
 router.get('/promos', adminController.getAllPromos);
@@ -78,5 +53,9 @@ router.delete('/promos/:id', adminController.deletePromo);
 // Admin Support Tickets
 router.get('/tickets', adminController.getTickets);
 router.patch('/tickets/:id', adminController.replyTicket);
+
+// Admin Customer Product Reviews Moderation
+router.get('/reviews', adminController.getAdminReviews);
+router.delete('/reviews/:id', adminController.deleteAdminReview);
 
 export default router;

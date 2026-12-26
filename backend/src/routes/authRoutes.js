@@ -1,48 +1,17 @@
 import { Router } from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import multer from 'multer';
 import { authController } from '../controllers/authController.js';
 import {
   requireAuth,
   createEndpointRateLimiter,
 } from '../middleware/authMiddleware.js';
+import {
+  createSafeImageUpload,
+  verifyUploadedImageMagic,
+} from '../utils/imageUpload.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const uploadsDir = path.resolve(__dirname, '../../uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-const ALLOWED_AVATAR_MIMES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-]);
-
-const avatarStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
-  filename: (req, file, cb) => {
-    const ext = (path.extname(file.originalname || '.png') || '.png').toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) ? ext : '.png';
-    cb(null, `avatar-${req.user?.id || 'u'}-${Date.now()}${safeExt}`);
-  },
-});
-
-const avatarUpload = multer({
-  storage: avatarStorage,
-  limits: { fileSize: 3 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (!ALLOWED_AVATAR_MIMES.has(file.mimetype)) {
-      const err = new Error('Only JPG, PNG, WEBP, or GIF images are allowed');
-      err.status = 400;
-      return cb(err);
-    }
-    return cb(null, true);
-  },
+const avatarUpload = createSafeImageUpload({
+  prefix: 'avatar',
+  maxFileSizeBytes: 3 * 1024 * 1024,
 });
 
 const router = Router();
@@ -72,7 +41,13 @@ router.post('/reset-password', passwordResetLimiter, authController.resetPasswor
 // Authenticated Customer Profile & Avatar
 router.get('/me', requireAuth, authController.getMe);
 router.put('/profile', requireAuth, authController.updateProfile);
-router.post('/profile/avatar', requireAuth, avatarUpload.single('avatar'), authController.uploadAvatar);
+router.post(
+  '/profile/avatar',
+  requireAuth,
+  avatarUpload.single('avatar'),
+  verifyUploadedImageMagic,
+  authController.uploadAvatar
+);
 router.delete('/profile/avatar', requireAuth, authController.removeAvatar);
 router.post('/change-password', requireAuth, authController.changePassword);
 
