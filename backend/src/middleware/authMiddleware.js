@@ -1,7 +1,33 @@
 import jwt from 'jsonwebtoken';
 import { UserModel } from '../models/User.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'aurexa_super_secret_jwt_key_2026';
+const DEV_FALLBACK_JWT_SECRET = 'aurexa_super_secret_jwt_key_2026';
+const DISALLOWED_PROD_SECRETS = new Set([
+  DEV_FALLBACK_JWT_SECRET,
+  'changeme',
+  'secret',
+  'replace_with_64_char_random_hex_secret',
+]);
+
+function resolveJwtSecret() {
+  const configured = (process.env.JWT_SECRET || '').trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (
+      !configured ||
+      configured.length < 32 ||
+      DISALLOWED_PROD_SECRETS.has(configured.toLowerCase()) ||
+      DISALLOWED_PROD_SECRETS.has(configured)
+    ) {
+      throw new Error(
+        'FATAL: JWT_SECRET environment variable must be set to a strong unique secret (at least 32 characters) when NODE_ENV=production.'
+      );
+    }
+    return configured;
+  }
+  return configured || DEV_FALLBACK_JWT_SECRET;
+}
+
+const JWT_SECRET = resolveJwtSecret();
 export const SESSION_COOKIE_NAME = 'aurexa_session';
 
 // ==================== COOKIE & TOKEN HELPERS ====================
@@ -75,7 +101,7 @@ export function clearSessionCookie(res) {
 }
 
 // ==================== DB-VERIFIED SESSION VALIDATION ====================
-function verifyTokenAndUser(token) {
+async function verifyTokenAndUser(token) {
   let decoded;
   try {
     decoded = jwt.verify(token, JWT_SECRET);
@@ -92,7 +118,7 @@ function verifyTokenAndUser(token) {
     throw invalidErr;
   }
 
-  const dbUser = UserModel.findAuthRecordById(decoded.id);
+  const dbUser = await UserModel.findAuthRecordById(decoded.id);
   if (!dbUser) {
     const missingErr = new Error('Authenticated user account no longer exists.');
     missingErr.status = 401;
@@ -124,23 +150,23 @@ function verifyTokenAndUser(token) {
   };
 }
 
-export function tryVerifyTokenSilent(req) {
+export async function tryVerifyTokenSilent(req) {
   const { token } = extractToken(req);
   if (!token) return null;
   try {
-    return verifyTokenAndUser(token);
+    return await verifyTokenAndUser(token);
   } catch {
     return null;
   }
 }
 
-export function optionalAuth(req, res, next) {
+export async function optionalAuth(req, res, next) {
   const { token, source } = extractToken(req);
   if (!token) {
     return next();
   }
   try {
-    req.user = verifyTokenAndUser(token);
+    req.user = await verifyTokenAndUser(token);
     return next();
   } catch (err) {
     if (source === 'cookie') {
@@ -153,13 +179,13 @@ export function optionalAuth(req, res, next) {
   }
 }
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   const { token, source } = extractToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Authentication required. Please sign in.' });
   }
   try {
-    req.user = verifyTokenAndUser(token);
+    req.user = await verifyTokenAndUser(token);
     return next();
   } catch (err) {
     if (source === 'cookie') {
@@ -172,8 +198,8 @@ export function requireAuth(req, res, next) {
   }
 }
 
-export function requireAdmin(req, res, next) {
-  requireAuth(req, res, () => {
+export async function requireAdmin(req, res, next) {
+  await requireAuth(req, res, () => {
     if (!req.user || req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Admin privileges required' });
     }
@@ -185,32 +211,39 @@ export function requireAdmin(req, res, next) {
 const failedLoginBuckets = new Map();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_FAILED_LOGINS = 6;
+const MAX_FAILED_LOGINS_PER_ACCOUNT = 10;
+
+function pruneExpiredMap(map, windowMs, timeField) {
+  if (map.size < 250) return;
+  const now = Date.now();
+  for (const [k, v] of map.entries()) {
+    if (now - v[timeField] > windowMs) {
+      map.delete(k);
+    }
+  }
+}
 
 function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
+  // Rely on Express req.ip (which only trusts X-Forwarded-For when trust proxy is explicitly configured)
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
-function buildLoginKey(req, email) {
+function buildLoginKeys(req, email) {
   const cleanEmail = String(email || '').trim().toLowerCase() || 'unknown';
-  return `${getClientIp(req)}::${cleanEmail}`;
+  return {
+    ipEmailKey: `${getClientIp(req)}::${cleanEmail}`,
+    accountKey: `acct::${cleanEmail}`,
+  };
 }
 
-export function checkLoginRateLimit(req, email) {
-  const key = buildLoginKey(req, email);
-  const now = Date.now();
+function evaluateBucket(key, maxAllowed, now) {
   const entry = failedLoginBuckets.get(key);
   if (!entry) return { blocked: false };
-
   if (now - entry.firstAttemptAt > LOGIN_WINDOW_MS) {
     failedLoginBuckets.delete(key);
     return { blocked: false };
   }
-
-  if (entry.count >= MAX_FAILED_LOGINS) {
+  if (entry.count >= maxAllowed) {
     const retryAfterSec = Math.max(
       1,
       Math.ceil((LOGIN_WINDOW_MS - (now - entry.firstAttemptAt)) / 1000)
@@ -220,20 +253,38 @@ export function checkLoginRateLimit(req, email) {
   return { blocked: false };
 }
 
-export function recordFailedLoginAttempt(req, email) {
-  const key = buildLoginKey(req, email);
+export function checkLoginRateLimit(req, email) {
+  const { ipEmailKey, accountKey } = buildLoginKeys(req, email);
   const now = Date.now();
-  const entry = failedLoginBuckets.get(key);
-  if (!entry || now - entry.firstAttemptAt > LOGIN_WINDOW_MS) {
-    failedLoginBuckets.set(key, { count: 1, firstAttemptAt: now });
-  } else {
-    entry.count += 1;
+
+  const ipCheck = evaluateBucket(ipEmailKey, MAX_FAILED_LOGINS, now);
+  if (ipCheck.blocked) return ipCheck;
+
+  const acctCheck = evaluateBucket(accountKey, MAX_FAILED_LOGINS_PER_ACCOUNT, now);
+  if (acctCheck.blocked) return acctCheck;
+
+  return { blocked: false };
+}
+
+export function recordFailedLoginAttempt(req, email) {
+  pruneExpiredMap(failedLoginBuckets, LOGIN_WINDOW_MS, 'firstAttemptAt');
+  const { ipEmailKey, accountKey } = buildLoginKeys(req, email);
+  const now = Date.now();
+
+  for (const key of [ipEmailKey, accountKey]) {
+    const entry = failedLoginBuckets.get(key);
+    if (!entry || now - entry.firstAttemptAt > LOGIN_WINDOW_MS) {
+      failedLoginBuckets.set(key, { count: 1, firstAttemptAt: now });
+    } else {
+      entry.count += 1;
+    }
   }
 }
 
 export function clearFailedLoginAttempts(req, email) {
-  const key = buildLoginKey(req, email);
-  failedLoginBuckets.delete(key);
+  const { ipEmailKey, accountKey } = buildLoginKeys(req, email);
+  failedLoginBuckets.delete(ipEmailKey);
+  failedLoginBuckets.delete(accountKey);
 }
 
 export function createEndpointRateLimiter({
@@ -243,6 +294,7 @@ export function createEndpointRateLimiter({
 } = {}) {
   const buckets = new Map();
   return (req, res, next) => {
+    pruneExpiredMap(buckets, windowMs, 'windowStart');
     const key = `${label}::${getClientIp(req)}`;
     const now = Date.now();
     const entry = buckets.get(key);

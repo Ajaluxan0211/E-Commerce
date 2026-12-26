@@ -96,7 +96,7 @@ function assertNotCrossUser(req, res) {
 }
 
 export const authController = {
-  login(req, res) {
+  async login(req, res) {
     const { email, password, rememberMe = true } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
 
@@ -115,7 +115,7 @@ export const authController = {
       });
     }
 
-    const row = UserModel.findByEmailWithHash(cleanEmail);
+    const row = await UserModel.findByEmailWithHash(cleanEmail);
     if (!row || !bcrypt.compareSync(String(password), row.password_hash)) {
       recordFailedLoginAttempt(req, cleanEmail);
       return res.status(401).json({ error: 'Invalid email or password' });
@@ -128,7 +128,7 @@ export const authController = {
 
     clearFailedLoginAttempts(req, cleanEmail);
 
-    const authUser = UserModel.findAuthRecordById(row.id);
+    const authUser = await UserModel.findAuthRecordById(row.id);
     const persist = rememberMe !== false;
     const token = signToken(authUser, { rememberMe: persist });
     setSessionCookie(res, token, persist);
@@ -140,7 +140,7 @@ export const authController = {
     });
   },
 
-  adminLogin(req, res) {
+  async adminLogin(req, res) {
     const { email, password } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
 
@@ -156,7 +156,7 @@ export const authController = {
       });
     }
 
-    const row = UserModel.findByEmailWithHash(cleanEmail);
+    const row = await UserModel.findByEmailWithHash(cleanEmail);
     if (!row || !bcrypt.compareSync(String(password), row.password_hash)) {
       recordFailedLoginAttempt(req, cleanEmail);
       return res.status(401).json({ error: 'Invalid administrator credentials' });
@@ -171,7 +171,7 @@ export const authController = {
 
     clearFailedLoginAttempts(req, cleanEmail);
 
-    const authUser = UserModel.findAuthRecordById(row.id);
+    const authUser = await UserModel.findAuthRecordById(row.id);
     const token = signToken(authUser, { rememberMe: false });
     setSessionCookie(res, token, false);
 
@@ -181,7 +181,7 @@ export const authController = {
     });
   },
 
-  register(req, res) {
+  async register(req, res) {
     const { name, email, phone = '', password, confirmPassword } = req.body || {};
     const cleanName = String(name || '').trim();
     const cleanEmail = String(email || '').trim().toLowerCase();
@@ -207,13 +207,12 @@ export const authController = {
       return res.status(400).json({ error: 'Password and confirm password do not match' });
     }
 
-    const existing = UserModel.findByEmailWithHash(cleanEmail);
+    const existing = await UserModel.findByEmailWithHash(cleanEmail);
     if (existing) {
       return res.status(409).json({ error: 'An account with this email address already exists' });
     }
 
-    // Strictly enforce 'customer' role — public administrator registration is never allowed
-    const created = UserModel.create({
+    const created = await UserModel.create({
       name: cleanName,
       email: cleanEmail,
       password,
@@ -230,30 +229,28 @@ export const authController = {
     });
   },
 
-  logout(req, res) {
-    if (req.body?.revokeAll) {
-      const verified = tryVerifyTokenSilent(req);
-      if (verified?.id) {
-        UserModel.incrementTokenVersion(verified.id);
-      }
+  async logout(req, res) {
+    const verified = await tryVerifyTokenSilent(req);
+    if (verified?.id && (req.body?.revokeAll || verified.role === 'admin')) {
+      await UserModel.incrementTokenVersion(verified.id);
     }
     clearSessionCookie(res);
     return res.json({ ok: true, message: 'Signed out successfully' });
   },
 
-  getMe(req, res) {
-    const user = UserModel.findById(req.user.id);
+  async getMe(req, res) {
+    const user = await UserModel.findById(req.user.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     return res.json({ user });
   },
 
-  updateProfile(req, res) {
+  async updateProfile(req, res) {
     if (assertNotCrossUser(req, res)) return;
 
     const { name, email, phone, address, city, avatarUrl, currentPassword, newPassword } =
       req.body || {};
 
-    const currentRow = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(req.user.id));
+    const currentRow = await db.get('SELECT * FROM users WHERE id = ?', Number(req.user.id));
     if (!currentRow) return res.status(404).json({ error: 'User not found' });
 
     if (name !== undefined && String(name).trim().length < 2) {
@@ -283,7 +280,7 @@ export const authController = {
             .status(401)
             .json({ error: 'Current password is incorrect — email was not changed' });
         }
-        const dup = UserModel.findByEmailWithHash(cleanNextEmail);
+        const dup = await UserModel.findByEmailWithHash(cleanNextEmail);
         if (dup && Number(dup.id) !== Number(req.user.id)) {
           return res
             .status(409)
@@ -292,7 +289,6 @@ export const authController = {
       }
     }
 
-    // If caller included newPassword in profile payload, strictly require currentPassword verification
     if (newPassword && String(newPassword).trim() !== '') {
       if (!currentPassword) {
         return res
@@ -302,13 +298,13 @@ export const authController = {
       const pwErr = validatePasswordStrength(newPassword);
       if (pwErr) return res.status(400).json({ error: pwErr });
 
-      const pwResult = UserModel.changePassword(req.user.id, currentPassword, newPassword);
+      const pwResult = await UserModel.changePassword(req.user.id, currentPassword, newPassword);
       if (!pwResult.ok) {
         return res.status(pwResult.status || 400).json({ error: pwResult.error });
       }
     }
 
-    const updated = UserModel.updateProfile(req.user.id, {
+    const updated = await UserModel.updateProfile(req.user.id, {
       name,
       email: cleanNextEmail,
       phone,
@@ -318,9 +314,10 @@ export const authController = {
     });
     if (!updated) return res.status(404).json({ error: 'User not found' });
 
-    const freshAuth = UserModel.findAuthRecordById(req.user.id);
-    const freshToken = signToken(freshAuth, { rememberMe: true });
-    setSessionCookie(res, freshToken, true);
+    const freshAuth = await UserModel.findAuthRecordById(req.user.id);
+    const persist = freshAuth?.role !== 'admin';
+    const freshToken = signToken(freshAuth, { rememberMe: persist });
+    setSessionCookie(res, freshToken, persist);
 
     return res.json({
       user: updated,
@@ -328,23 +325,23 @@ export const authController = {
     });
   },
 
-  uploadAvatar(req, res) {
+  async uploadAvatar(req, res) {
     if (!req.file) {
       return res.status(400).json({ error: 'Please select a valid image file (JPG, PNG, WEBP, GIF)' });
     }
-    const avatarUrl = `/uploads/${req.file.filename}`;
-    const updated = UserModel.updateProfile(req.user.id, { avatarUrl });
+    const avatarUrl = req.uploadedImageUrl || `/uploads/${req.file.filename}`;
+    const updated = await UserModel.updateProfile(req.user.id, { avatarUrl });
     if (!updated) return res.status(404).json({ error: 'User not found' });
     return res.json({ avatarUrl, user: updated });
   },
 
-  removeAvatar(req, res) {
-    const updated = UserModel.updateProfile(req.user.id, { avatarUrl: '' });
+  async removeAvatar(req, res) {
+    const updated = await UserModel.updateProfile(req.user.id, { avatarUrl: '' });
     if (!updated) return res.status(404).json({ error: 'User not found' });
     return res.json({ avatarUrl: '', user: updated });
   },
 
-  changePassword(req, res) {
+  async changePassword(req, res) {
     const { currentPassword, newPassword, confirmPassword } = req.body || {};
     if (!currentPassword || !newPassword) {
       return res
@@ -360,14 +357,14 @@ export const authController = {
       return res.status(400).json({ error: pwErr });
     }
 
-    const result = UserModel.changePassword(req.user.id, currentPassword, newPassword);
+    const result = await UserModel.changePassword(req.user.id, currentPassword, newPassword);
     if (!result.ok) {
       return res.status(result.status || 400).json({ error: result.error });
     }
 
-    // Issue a fresh JWT reflecting the bumped token_version while invalidating all older tokens
-    const freshToken = signToken(result.user, { rememberMe: true });
-    setSessionCookie(res, freshToken, true);
+    const persist = result.user?.role !== 'admin';
+    const freshToken = signToken(result.user, { rememberMe: persist });
+    setSessionCookie(res, freshToken, persist);
 
     return res.json({
       ok: true,
@@ -385,22 +382,19 @@ export const authController = {
       return res.status(400).json({ error: 'Please enter a valid email address' });
     }
 
-    // Uniform response message prevents user enumeration and NEVER exposes reset tokens
     const uniformResponse = {
       ok: true,
       message:
         'If an active customer account matches that email address, password reset instructions (valid for 15 minutes) have been sent.',
     };
 
-    const row = UserModel.findByEmailWithHash(cleanEmail);
+    const row = await UserModel.findByEmailWithHash(cleanEmail);
     if (!row || row.active === 0 || row.role !== 'customer') {
       return res.json(uniformResponse);
     }
 
-    const { rawToken, expiresAt } = UserModel.issuePasswordResetToken(row.id);
+    const { rawToken, expiresAt } = await UserModel.issuePasswordResetToken(row.id);
 
-    // Out-of-band delivery hook (e.g., configured SMTP / transactional email webhook)
-    // Never return rawToken in HTTP responses or store plaintext tokens in the database.
     if (typeof globalThis.__AUREXA_MAIL_TRANSPORT__ === 'function') {
       try {
         await globalThis.__AUREXA_MAIL_TRANSPORT__({
@@ -417,16 +411,16 @@ export const authController = {
     return res.json(uniformResponse);
   },
 
-  verifyResetToken(req, res) {
+  async verifyResetToken(req, res) {
     const { token } = req.body || {};
-    const check = UserModel.verifyPasswordResetToken(token);
+    const check = await UserModel.verifyPasswordResetToken(token);
     if (!check.valid) {
       return res.status(400).json({ valid: false, error: check.error });
     }
     return res.json({ valid: true, expiresAt: check.expiresAt });
   },
 
-  resetPassword(req, res) {
+  async resetPassword(req, res) {
     const { token, password, confirmPassword } = req.body || {};
     if (!token) {
       return res.status(400).json({ error: 'A valid password reset token is required' });
@@ -443,7 +437,7 @@ export const authController = {
       return res.status(400).json({ error: pwErr });
     }
 
-    const consumed = UserModel.consumePasswordResetToken(token, password);
+    const consumed = await UserModel.consumePasswordResetToken(token, password);
     if (!consumed.ok) {
       return res.status(400).json({ error: consumed.error });
     }
@@ -455,55 +449,90 @@ export const authController = {
     });
   },
 
-  getCart(req, res) {
-    const row = db
-      .prepare('SELECT cart_json, saved_json, updated_at FROM user_carts WHERE user_id = ?')
-      .get(Number(req.user.id));
+  async getCart(req, res) {
+    const row = await db.get(
+      'SELECT cart_json, saved_json, updated_at FROM user_carts WHERE user_id = ?',
+      Number(req.user.id)
+    );
     if (!row) {
       return res.json({ cart: [], savedForLater: [], updatedAt: null });
     }
+    let cart = [];
+    let savedForLater = [];
+    try {
+      const parsedCart = JSON.parse(row.cart_json || '[]');
+      cart = Array.isArray(parsedCart) ? parsedCart : [];
+    } catch {
+      cart = [];
+    }
+    try {
+      const parsedSaved = JSON.parse(row.saved_json || '[]');
+      savedForLater = Array.isArray(parsedSaved) ? parsedSaved : [];
+    } catch {
+      savedForLater = [];
+    }
     return res.json({
-      cart: JSON.parse(row.cart_json || '[]'),
-      savedForLater: JSON.parse(row.saved_json || '[]'),
+      cart,
+      savedForLater,
       updatedAt: row.updated_at,
     });
   },
 
-  syncCart(req, res) {
+  async syncCart(req, res) {
+    if (assertNotCrossUser(req, res)) return;
     const { cart = [], savedForLater = [] } = req.body || {};
-    const safeCart = Array.isArray(cart) ? cart : [];
-    const safeSaved = Array.isArray(savedForLater) ? savedForLater : [];
+    if (!Array.isArray(cart) || !Array.isArray(savedForLater)) {
+      return res.status(400).json({ error: 'cart and savedForLater must be arrays' });
+    }
 
-    db.prepare(`
-      INSERT INTO user_carts (user_id, cart_json, saved_json, updated_at)
-      VALUES (?, ?, ?, datetime('now'))
-      ON CONFLICT(user_id) DO UPDATE SET
-        cart_json = excluded.cart_json,
-        saved_json = excluded.saved_json,
-        updated_at = datetime('now')
-    `).run(Number(req.user.id), JSON.stringify(safeCart), JSON.stringify(safeSaved));
+    const sanitizeSyncList = (arr) =>
+      arr
+        .slice(0, 100)
+        .filter((it) => it && Number.isFinite(Number(it.id)) && Number(it.id) > 0)
+        .map((it) => ({
+          ...it,
+          id: Number(it.id),
+          quantity: Math.min(999, Math.max(1, Math.floor(Number(it.quantity) || 1))),
+        }));
+
+    const safeCart = sanitizeSyncList(cart);
+    const safeSaved = sanitizeSyncList(savedForLater);
+
+    await db.run(
+      `
+        INSERT INTO user_carts (user_id, cart_json, saved_json, updated_at)
+        VALUES (?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id) DO UPDATE SET
+          cart_json = excluded.cart_json,
+          saved_json = excluded.saved_json,
+          updated_at = datetime('now')
+      `,
+      Number(req.user.id),
+      JSON.stringify(safeCart),
+      JSON.stringify(safeSaved)
+    );
 
     return res.json({ synced: true, count: safeCart.length });
   },
 
   // ==================== SAVED SHIPPING ADDRESSES ====================
-  getAddresses(req, res) {
-    return res.json(UserModel.listAddresses(req.user.id));
+  async getAddresses(req, res) {
+    return res.json(await UserModel.listAddresses(req.user.id));
   },
 
-  createAddress(req, res) {
+  async createAddress(req, res) {
     if (assertNotCrossUser(req, res)) return;
     const err = validateAddressPayload(req.body || {});
     if (err) {
       return res.status(400).json({ error: err });
     }
-    const created = UserModel.createAddress(req.user.id, req.body || {});
+    const created = await UserModel.createAddress(req.user.id, req.body || {});
     return res.status(201).json(created);
   },
 
-  updateAddress(req, res) {
+  async updateAddress(req, res) {
     if (assertNotCrossUser(req, res)) return;
-    const existing = UserModel.findAddressById(req.params.id);
+    const existing = await UserModel.findAddressById(req.params.id);
     if (!existing) {
       return res.status(404).json({ error: 'Shipping address not found' });
     }
@@ -517,66 +546,74 @@ export const authController = {
       return res.status(400).json({ error: err });
     }
 
-    const updated = UserModel.updateAddress(req.user.id, req.params.id, req.body || {});
+    const updated = await UserModel.updateAddress(req.user.id, req.params.id, req.body || {});
     return res.json(updated);
   },
 
-  setDefaultAddress(req, res) {
-    const existing = UserModel.findAddressById(req.params.id);
+  async setDefaultAddress(req, res) {
+    const existing = await UserModel.findAddressById(req.params.id);
     if (!existing) {
       return res.status(404).json({ error: 'Shipping address not found' });
     }
     if (Number(existing.userId) !== Number(req.user.id)) {
       return res.status(403).json({ error: 'Forbidden: You can only modify your own addresses' });
     }
-    const list = UserModel.setDefaultAddress(req.user.id, req.params.id);
+    const list = await UserModel.setDefaultAddress(req.user.id, req.params.id);
     return res.json(list);
   },
 
-  deleteAddress(req, res) {
-    const existing = UserModel.findAddressById(req.params.id);
+  async deleteAddress(req, res) {
+    const existing = await UserModel.findAddressById(req.params.id);
     if (!existing) {
       return res.status(404).json({ error: 'Shipping address not found' });
     }
     if (Number(existing.userId) !== Number(req.user.id)) {
       return res.status(403).json({ error: 'Forbidden: You can only delete your own addresses' });
     }
-    UserModel.deleteAddress(req.user.id, req.params.id);
-    return res.json({ deleted: true, id: Number(req.params.id), addresses: UserModel.listAddresses(req.user.id) });
+    await UserModel.deleteAddress(req.user.id, req.params.id);
+    return res.json({
+      deleted: true,
+      id: Number(req.params.id),
+      addresses: await UserModel.listAddresses(req.user.id),
+    });
   },
 
   // ==================== CUSTOMER WISHLIST ====================
-  getWishlist(req, res) {
-    return res.json(UserModel.getWishlist(req.user.id));
+  async getWishlist(req, res) {
+    return res.json(await UserModel.getWishlist(req.user.id));
   },
 
-  addWishlistItem(req, res) {
+  async addWishlistItem(req, res) {
     if (assertNotCrossUser(req, res)) return;
     const { productId, product } = req.body || {};
     const pid = Number(productId ?? product?.id);
     if (!Number.isFinite(pid) || pid <= 0) {
       return res.status(400).json({ error: 'A valid productId is required' });
     }
-    const wl = UserModel.addWishlistItem(req.user.id, pid, product || {});
+    const wl = await UserModel.addWishlistItem(req.user.id, pid, product || {});
     return res.status(201).json(wl);
   },
 
-  removeWishlistItem(req, res) {
+  async removeWishlistItem(req, res) {
     const pid = Number(req.params.productId);
     if (!Number.isFinite(pid) || pid <= 0) {
       return res.status(400).json({ error: 'A valid productId is required' });
     }
-    const wl = UserModel.removeWishlistItem(req.user.id, pid);
+    const wl = await UserModel.removeWishlistItem(req.user.id, pid);
     return res.json(wl);
   },
 
-  syncWishlist(req, res) {
+  async syncWishlist(req, res) {
     if (assertNotCrossUser(req, res)) return;
     const { productIds = [], mode = 'merge' } = req.body || {};
     if (!Array.isArray(productIds)) {
       return res.status(400).json({ error: 'productIds must be an array' });
     }
-    const wl = UserModel.syncWishlist(req.user.id, productIds, mode === 'replace' ? 'replace' : 'merge');
+    const wl = await UserModel.syncWishlist(
+      req.user.id,
+      productIds,
+      mode === 'replace' ? 'replace' : 'merge'
+    );
     return res.json(wl);
   },
 };
