@@ -1,0 +1,43 @@
+# Git & VCS
+.git
+.gitignore
+
+# Dependencies & local build outputs
+node_modules
+**/node_modules
+frontend/dist
+frontend/dist-ssr
+backend/dist
+
+# Secrets & environment files (never bake secrets into image layers)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Local runtime SQLite database, WAL journals, backups & local uploads
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+backend/data/*
+backend/uploads/*
+backups
+backend/backups
+
+# Docs, editor state & logs
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea
+.vscode
